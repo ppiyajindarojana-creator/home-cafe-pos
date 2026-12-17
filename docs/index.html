@@ -1,0 +1,1848 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Coffee POS" />
+  <link rel="manifest" href="./manifest.json" />
+  <title>Home Coffee POS — BOM & Inventory</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+  <script src="./config.js"></script>
+  <style>
+    * { -webkit-tap-highlight-color: transparent; }
+    body { background: #0b0f17; color: #f3f4f6; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif; }
+    .glass { background: rgba(20, 26, 38, 0.92); border: 1px solid rgba(255, 255, 255, 0.08); }
+    .btn-tap:active { transform: scale(0.97); }
+    .tab-active { background: #f59e0b; color: #0b0f17; font-weight: 700; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.16); border-radius: 99px; }
+    @media print {
+      body * { visibility: hidden !important; }
+      #printArea, #printArea * { visibility: visible !important; }
+      #printArea { position: fixed; left: 0; top: 0; width: 76mm; background: #fff !important; color: #000 !important; padding: 6px; font-family: monospace; font-size: 12px; }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+<!-- TOP NAVIGATION BAR -->
+<header class="sticky top-0 z-30 glass border-b border-white/10 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+  <div class="flex items-center gap-3">
+    <div class="w-9 h-9 rounded-xl bg-amber-500 text-slate-950 font-black flex items-center justify-center text-lg">C</div>
+    <div>
+      <div class="flex items-center gap-2">
+        <h1 id="headerShopName" class="font-bold text-base tracking-tight">Home Coffee Bar</h1>
+        <span id="connBadge" class="text-[11px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-semibold">LOCAL DEMO</span>
+      </div>
+      <div class="text-[11px] text-slate-400" id="headerSub">Offline-ready POS · Live BOM &amp; Inventory</div>
+    </div>
+  </div>
+
+  <!-- MAIN TABS -->
+  <nav class="flex items-center gap-1 bg-slate-900/90 p-1 rounded-xl border border-white/10">
+    <button onclick="switchTab('pos')" id="tab-pos" class="px-3.5 py-1.5 rounded-lg text-sm transition btn-tap">POS</button>
+    <button onclick="switchTab('kds')" id="tab-kds" class="px-3.5 py-1.5 rounded-lg text-sm transition btn-tap flex items-center gap-1.5">
+      KDS <span id="kdsCountBadge" class="hidden text-[11px] bg-rose-500 text-white px-1.5 rounded-full font-bold">0</span>
+    </button>
+    <button onclick="switchTab('bom')" id="tab-bom" class="px-3.5 py-1.5 rounded-lg text-sm transition btn-tap flex items-center gap-1.5">
+      BOM &amp; Stock <span id="lowStockBadge" class="hidden text-[11px] bg-amber-500 text-slate-950 px-1.5 rounded-full font-bold">0</span>
+    </button>
+    <button onclick="switchTab('analytics')" id="tab-analytics" class="px-3.5 py-1.5 rounded-lg text-sm transition btn-tap">Analytics</button>
+  </nav>
+
+  <!-- RIGHT UTILITIES -->
+  <div class="flex items-center gap-2">
+    <button id="syncQueueBtn" onclick="syncPendingOrders()" class="hidden px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold btn-tap">
+      Sync Pending (<span id="pendingCount">0</span>)
+    </button>
+    <button onclick="refreshAll(true)" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold border border-white/10 btn-tap">↻ Sync</button>
+    <button onclick="openSettingsModal()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold border border-white/10 btn-tap">⚙ Setup</button>
+  </div>
+</header>
+
+<!-- TOAST -->
+<div id="toast" class="fixed bottom-5 right-5 z-50 hidden px-4 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-semibold text-sm shadow-2xl"></div>
+
+<!-- =================================================================== -->
+<!-- VIEW 1: IPAD POS REGISTER -->
+<!-- =================================================================== -->
+<main id="view-pos" class="flex-1 p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 max-w-[1600px] w-full mx-auto">
+  <!-- LEFT: MENU GRID -->
+  <section class="lg:col-span-8 flex flex-col gap-3">
+    <div class="flex flex-wrap items-center justify-between gap-2 glass rounded-2xl p-3">
+      <div class="flex items-center gap-1.5" id="posCategoryBar"></div>
+      <div class="flex items-center gap-2">
+        <div class="flex bg-slate-900 rounded-xl p-1 border border-white/10 text-xs font-semibold">
+          <button onclick="setChannel('EVENT')" id="ch-EVENT" class="px-3 py-1 rounded-lg">EVENT</button>
+          <button onclick="setChannel('HOME')" id="ch-HOME" class="px-3 py-1 rounded-lg">HOME</button>
+        </div>
+        <div class="flex bg-slate-900 rounded-xl p-1 border border-white/10 text-xs font-semibold">
+          <button onclick="setOrderType('TAKEAWAY')" id="ot-TAKEAWAY" class="px-3 py-1 rounded-lg">Takeaway</button>
+          <button onclick="setOrderType('DINE_IN')" id="ot-DINE_IN" class="px-3 py-1 rounded-lg">Dine-In</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="posMenuGrid" class="grid grid-cols-2 sm:grid-cols-3 gap-3"></div>
+  </section>
+
+  <!-- RIGHT: ACTIVE CART -->
+  <aside class="lg:col-span-4 glass rounded-2xl p-4 flex flex-col justify-between min-h-[520px]">
+    <div>
+      <div class="flex items-center justify-between pb-3 border-b border-white/10">
+        <div>
+          <h2 class="font-bold text-base">Current Order</h2>
+          <p class="text-xs text-slate-400" id="cartMeta">EVENT · TAKEAWAY</p>
+        </div>
+        <button onclick="clearCart()" class="text-xs text-rose-400 hover:text-rose-300 font-semibold">Clear</button>
+      </div>
+      <div id="cartItemsList" class="divide-y divide-white/5 my-3 max-h-[340px] overflow-y-auto"></div>
+    </div>
+
+    <div class="border-t border-white/10 pt-3 space-y-2.5">
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="text-[11px] text-slate-400">Discount (฿)</label>
+          <input id="cartDiscount" type="number" min="0" value="0" oninput="renderCart()" class="w-full mt-0.5 bg-slate-900 border border-white/10 rounded-lg px-2.5 py-1.5 text-sm" />
+        </div>
+        <div>
+          <label class="text-[11px] text-slate-400">Customer / Note</label>
+          <input id="cartNote" type="text" placeholder="e.g. Less ice / Name" class="w-full mt-0.5 bg-slate-900 border border-white/10 rounded-lg px-2.5 py-1.5 text-sm" />
+        </div>
+      </div>
+      <div class="flex justify-between text-xs text-slate-400 pt-1">
+        <span>Subtotal</span><span id="cartSubtotal">฿0</span>
+      </div>
+      <div class="flex justify-between items-baseline">
+        <span class="font-bold text-base">Total</span>
+        <span id="cartTotal" class="font-black text-2xl text-amber-400">฿0</span>
+      </div>
+      <div class="grid grid-cols-2 gap-2 pt-1">
+        <button onclick="openCheckoutModal('QR')" class="py-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-sm btn-tap">PromptPay QR</button>
+        <button onclick="openCheckoutModal('CASH')" class="py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm btn-tap">Cash</button>
+      </div>
+    </div>
+  </aside>
+</main>
+
+<!-- =================================================================== -->
+<!-- VIEW 2: WINDOWS KDS (BARISTA TICKET QUEUE) -->
+<!-- =================================================================== -->
+<main id="view-kds" class="hidden flex-1 p-4 max-w-[1600px] w-full mx-auto space-y-4">
+  <div class="glass rounded-2xl p-3 flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <h2 class="font-bold text-lg">Live Barista Ticket Queue (KDS)</h2>
+      <p class="text-xs text-slate-400">Auto-refreshes every 6s · Voiding restores exact BOM ingredients back to stock</p>
+    </div>
+    <div class="flex items-center gap-2">
+      <label class="flex items-center gap-1.5 text-xs bg-slate-900 px-3 py-1.5 rounded-lg border border-white/10 cursor-pointer">
+        <input id="kdsSoundToggle" type="checkbox" checked class="accent-amber-500" /> Chime on new order
+      </label>
+      <button onclick="loadKds()" class="px-3 py-1.5 rounded-lg bg-slate-800 text-xs font-semibold border border-white/10 btn-tap">Refresh Queue</button>
+    </div>
+  </div>
+
+  <div id="kdsGrid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"></div>
+
+  <div class="glass rounded-2xl p-4">
+    <h3 class="font-bold text-sm text-slate-300 mb-3">Recently Completed Tickets (Reprint or Void)</h3>
+    <div id="kdsRecentList" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3"></div>
+  </div>
+</main>
+
+<!-- =================================================================== -->
+<!-- VIEW 3: BOM, LIVE INVENTORY & EVENT PACKING PLANNER -->
+<!-- =================================================================== -->
+<main id="view-bom" class="hidden flex-1 p-4 max-w-[1600px] w-full mx-auto space-y-4">
+  <!-- SUB-TABS -->
+  <div class="flex flex-wrap items-center justify-between gap-2 glass rounded-2xl p-3">
+    <div class="flex flex-wrap gap-1.5">
+      <button onclick="switchBomTab('stock')" id="bomtab-stock" class="px-3.5 py-1.5 rounded-lg text-xs font-bold btn-tap">1. Live Inventory</button>
+      <button onclick="switchBomTab('batch')" id="bomtab-batch" class="px-3.5 py-1.5 rounded-lg text-xs font-bold btn-tap">2. Cold Brew Batch Prep</button>
+      <button onclick="switchBomTab('recipes')" id="bomtab-recipes" class="px-3.5 py-1.5 rounded-lg text-xs font-bold btn-tap">3. Recipe BOM &amp; Menu Editor</button>
+      <button onclick="switchBomTab('planner')" id="bomtab-planner" class="px-3.5 py-1.5 rounded-lg text-xs font-bold btn-tap">4. Tomorrow's Event Pack Check</button>
+    </div>
+    <div class="flex gap-2">
+      <button onclick="openIngredientModal()" class="px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold btn-tap">+ Ingredient</button>
+      <button onclick="openNewDrinkModal()" class="px-3 py-1.5 rounded-lg bg-slate-800 border border-white/10 text-xs font-bold btn-tap">+ Drink</button>
+    </div>
+  </div>
+
+  <!-- SUB-TAB 1: LIVE INVENTORY TABLE -->
+  <section id="bom-stock" class="glass rounded-2xl p-4 overflow-x-auto">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+      <div>
+        <h2 class="font-bold text-base">Live Ingredient Stock &amp; Unit Costs</h2>
+        <p class="text-xs text-slate-400">Every POS sale deducts automatically. Log Restock, Dial-In Waste, or Physical Count Audit anytime.</p>
+      </div>
+    </div>
+    <table class="w-full text-left text-xs">
+      <thead class="text-slate-400 border-b border-white/10">
+        <tr>
+          <th class="py-2 pr-3">Ingredient</th>
+          <th class="py-2 pr-3">Category</th>
+          <th class="py-2 pr-3">Pack Cost</th>
+          <th class="py-2 pr-3">Unit Cost</th>
+          <th class="py-2 pr-3">Current Stock</th>
+          <th class="py-2 pr-3">Status</th>
+          <th class="py-2 text-right">Quick Actions</th>
+        </tr>
+      </thead>
+      <tbody id="inventoryTableBody" class="divide-y divide-white/5"></tbody>
+    </table>
+  </section>
+
+  <!-- SUB-TAB 2: BATCH PREP CONVERTER -->
+  <section id="bom-batch" class="hidden grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <div class="glass rounded-2xl p-5 space-y-4">
+      <div>
+        <h2 class="font-bold text-base">Cold Brew Batch Prep Converter</h2>
+        <p class="text-xs text-slate-400">Deducts raw coffee + water, adds actual concentrate yield, and recalculates live ฿/g unit cost.</p>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="text-xs text-slate-400">Number of Batches</label>
+          <input id="batchCount" type="number" step="0.5" min="0.5" value="1" oninput="updateBatchPreview()" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-2 text-sm" />
+        </div>
+        <div>
+          <label class="text-xs text-slate-400">Actual Measured Yield (g)</label>
+          <input id="batchActualYield" type="number" min="100" value="8250" oninput="updateBatchPreview()" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-2 text-sm" />
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="text-xs text-slate-400">Extra Batch Pkg Used (pcs @ ฿45)</label>
+          <input id="batchExtraPkg" type="number" min="0" value="0" oninput="updateBatchPreview()" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-2 text-sm" />
+        </div>
+        <div>
+          <label class="text-xs text-slate-400">Batch Note</label>
+          <input id="batchNotes" type="text" placeholder="e.g. Event prep night before" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-2 text-sm" />
+        </div>
+      </div>
+      <div id="batchPreviewBox" class="bg-slate-900/90 border border-white/10 rounded-xl p-3.5 text-xs space-y-1.5"></div>
+      <button onclick="submitBatchPrep()" class="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-sm btn-tap">Log Batch Prep &amp; Update Stock</button>
+    </div>
+
+    <div class="glass rounded-2xl p-5 space-y-3">
+      <h3 class="font-bold text-base">Quick Dial-In / Waste Logger</h3>
+      <p class="text-xs text-slate-400">Keep POS recipe deductions exact (16g / 75g) and log real dial-in shots or spills here so Analytics separates Theoretical vs. Actual COGS.</p>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="text-xs text-slate-400">Ingredient</label>
+          <select id="wasteIngredient" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-2 text-sm"></select>
+        </div>
+        <div>
+          <label class="text-xs text-slate-400">Amount Wasted (g or pcs)</label>
+          <input id="wasteQty" type="number" min="1" value="32" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-2 text-sm" />
+        </div>
+      </div>
+      <div>
+        <label class="text-xs text-slate-400">Reason / Note</label>
+        <input id="wasteNote" type="text" value="Morning dial-in calibration" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-2 text-sm" />
+      </div>
+      <button onclick="submitQuickWaste()" class="w-full py-3 rounded-xl bg-rose-500/90 hover:bg-rose-500 text-white font-bold text-sm btn-tap">Log Waste Deduction</button>
+    </div>
+  </section>
+
+  <!-- SUB-TAB 3: RECIPE BOM & MENU CUSTOMIZER -->
+  <section id="bom-recipes" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-4">
+    <div class="lg:col-span-4 glass rounded-2xl p-4 space-y-2">
+      <h3 class="font-bold text-sm text-slate-300 mb-2">Select Drink to Edit BOM &amp; Price</h3>
+      <div id="bomDrinkList" class="space-y-2"></div>
+    </div>
+
+    <div class="lg:col-span-8 glass rounded-2xl p-5 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+        <div>
+          <h2 id="bomEditorTitle" class="font-bold text-lg">Select a drink</h2>
+          <p class="text-xs text-slate-400">Edit base price, modifier behavior, and exact recipe grams/cups with live margin math.</p>
+        </div>
+        <div id="bomLiveMarginPill" class="px-3 py-1.5 rounded-xl bg-emerald-500/15 text-emerald-300 text-xs font-bold"></div>
+      </div>
+
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div class="col-span-2">
+          <label class="text-xs text-slate-400">Drink Name</label>
+          <input id="editDrinkName" type="text" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-1.5 text-sm" />
+        </div>
+        <div>
+          <label class="text-xs text-slate-400">Category</label>
+          <input id="editDrinkCat" type="text" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-1.5 text-sm" />
+        </div>
+        <div>
+          <label class="text-xs text-slate-400">Selling Price (฿)</label>
+          <input id="editDrinkPrice" type="number" min="0" oninput="renderBomLiveEconomics()" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-1.5 text-sm font-bold text-amber-300" />
+        </div>
+      </div>
+
+      <div class="flex flex-wrap gap-4 text-xs">
+        <label class="flex items-center gap-1.5 cursor-pointer"><input id="editAllowBean" type="checkbox" onchange="renderBomLiveEconomics()" class="accent-amber-500" /> Bean Modifier (16g)</label>
+        <label class="flex items-center gap-1.5 cursor-pointer"><input id="editAllowMilk" type="checkbox" onchange="renderBomLiveEconomics()" class="accent-amber-500" /> Milk Modifier (75g)</label>
+        <label class="flex items-center gap-1.5 cursor-pointer"><input id="editDrinkActive" type="checkbox" class="accent-emerald-500" /> Show on POS</label>
+      </div>
+
+      <div>
+        <div class="flex items-center justify-between mb-2">
+          <h4 class="text-xs font-bold uppercase tracking-wider text-slate-400">Fixed BOM Ingredients</h4>
+          <button onclick="addBomEditorRow()" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold border border-white/10">+ Add Ingredient Row</button>
+        </div>
+        <div id="bomRowsContainer" class="space-y-2"></div>
+      </div>
+
+      <div id="bomEconomicsSummary" class="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-slate-900/90 rounded-xl p-3 border border-white/10 text-xs"></div>
+
+      <div class="flex justify-end gap-2">
+        <button onclick="saveDrinkAndBom()" class="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-sm btn-tap">Save Drink &amp; BOM</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- SUB-TAB 4: TOMORROW'S EVENT PACKING CALCULATOR -->
+  <section id="bom-planner" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-4">
+    <div class="lg:col-span-5 glass rounded-2xl p-5 space-y-4">
+      <div>
+        <h2 class="font-bold text-base">Tomorrow's Event Target Volume</h2>
+        <p class="text-xs text-slate-400">Pre-filled with your Event 1 targets (130 cups). Adjust counts &amp; safety buffer to verify stock before packing.</p>
+      </div>
+      <div id="plannerDrinkInputs" class="space-y-2.5"></div>
+      <div>
+        <div class="flex justify-between text-xs mb-1">
+          <span class="text-slate-400">Waste / Dial-in Safety Buffer</span>
+          <span id="plannerBufferLabel" class="font-bold text-amber-300">+20%</span>
+        </div>
+        <input id="plannerBuffer" type="range" min="0" max="30" step="5" value="20" oninput="renderEventPlanner()" class="w-full accent-amber-500" />
+      </div>
+      <div id="plannerProjBox" class="bg-slate-900/90 rounded-xl p-3.5 border border-white/10 text-xs space-y-1"></div>
+    </div>
+
+    <div class="lg:col-span-7 glass rounded-2xl p-5 overflow-x-auto">
+      <h2 class="font-bold text-base mb-1">Packing &amp; Shortage Checklist</h2>
+      <p class="text-xs text-slate-400 mb-3">Compares exact BOM requirements (+ safety buffer) against your live Inventory_Master stock.</p>
+      <table class="w-full text-left text-xs">
+        <thead class="text-slate-400 border-b border-white/10">
+          <tr>
+            <th class="py-2 pr-2">Ingredient</th>
+            <th class="py-2 pr-2 text-right">Needed</th>
+            <th class="py-2 pr-2 text-right">In Stock</th>
+            <th class="py-2 pr-2 text-right">Surplus / Short</th>
+            <th class="py-2 text-right">Est. Cost</th>
+          </tr>
+        </thead>
+        <tbody id="plannerChecklistBody" class="divide-y divide-white/5"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<!-- =================================================================== -->
+<!-- VIEW 4: IPAD ANALYTICS & EVENT P&L VISUALIZATIONS -->
+<!-- =================================================================== -->
+<main id="view-analytics" class="hidden flex-1 p-4 max-w-[1600px] w-full mx-auto space-y-4">
+  <div class="glass rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
+    <div class="flex items-center gap-2">
+      <select id="analyticsChannel" onchange="loadAnalytics()" class="bg-slate-900 border border-white/10 rounded-lg px-3 py-1.5 text-xs font-semibold">
+        <option value="ALL">All Channels</option>
+        <option value="EVENT">Event Only</option>
+        <option value="HOME">Home Shop Only</option>
+      </select>
+      <select id="analyticsDays" onchange="loadAnalytics()" class="bg-slate-900 border border-white/10 rounded-lg px-3 py-1.5 text-xs font-semibold">
+        <option value="1">Today (24h)</option>
+        <option value="7">Last 7 Days</option>
+        <option value="30" selected>Last 30 Days</option>
+      </select>
+    </div>
+    <button onclick="openExpenseModal()" class="px-3.5 py-1.5 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold btn-tap">+ Log Event Expense</button>
+  </div>
+
+  <!-- KPI CARDS -->
+  <div id="analyticsKpiGrid" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3"></div>
+
+  <!-- CHARTS -->
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+    <div class="lg:col-span-6 glass rounded-2xl p-4">
+      <h3 class="font-bold text-sm mb-3">Revenue vs. COGS vs. Gross Profit by Drink</h3>
+      <div class="h-64"><canvas id="chartDrinks"></canvas></div>
+    </div>
+    <div class="lg:col-span-4 glass rounded-2xl p-4">
+      <h3 class="font-bold text-sm mb-3">Hourly Sales Rush (฿)</h3>
+      <div class="h-64"><canvas id="chartHourly"></canvas></div>
+    </div>
+    <div class="lg:col-span-2 glass rounded-2xl p-4">
+      <h3 class="font-bold text-sm mb-3">QR vs. Cash</h3>
+      <div class="h-64"><canvas id="chartPayment"></canvas></div>
+    </div>
+  </div>
+
+  <!-- LEDGER & EXPENSES -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <div class="glass rounded-2xl p-4 overflow-x-auto">
+      <h3 class="font-bold text-sm mb-2">Event Expenses Logged</h3>
+      <table class="w-full text-left text-xs">
+        <thead class="text-slate-400 border-b border-white/10">
+          <tr><th class="py-1.5">Category</th><th class="py-1.5">Description</th><th class="py-1.5 text-right">Amount</th></tr>
+        </thead>
+        <tbody id="expensesTableBody" class="divide-y divide-white/5"></tbody>
+      </table>
+    </div>
+    <div class="glass rounded-2xl p-4 overflow-x-auto">
+      <h3 class="font-bold text-sm mb-2">Recent Inventory Movements (Ledger)</h3>
+      <table class="w-full text-left text-xs">
+        <thead class="text-slate-400 border-b border-white/10">
+          <tr><th class="py-1.5">Reason</th><th class="py-1.5">Ingredient</th><th class="py-1.5 text-right">Change</th><th class="py-1.5 text-right">Cost</th></tr>
+        </thead>
+        <tbody id="ledgerTableBody" class="divide-y divide-white/5"></tbody>
+      </table>
+    </div>
+  </div>
+</main>
+
+<!-- =================================================================== -->
+<!-- MODALS (MODIFIER, CHECKOUT, RECEIPT, INGREDIENT, EXPENSE, SETTINGS) -->
+<!-- =================================================================== -->
+<div id="modalBackdrop" class="fixed inset-0 z-40 hidden bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+  <div id="modalContent" class="glass rounded-2xl max-w-md w-full p-5 max-h-[90vh] overflow-y-auto shadow-2xl"></div>
+</div>
+
+<!-- HIDDEN THERMAL PRINT CONTAINER -->
+<div id="printArea" class="hidden"></div>
+
+<script>
+/* ============================================================================
+ * 1. DEFAULT LOCAL SEED (Exact coffee_project.csv audited BOM — works offline!)
+ * ============================================================================ */
+const DEFAULT_DATA = {
+  settings: {
+    SHOP_NAME: (window.POS_CONFIG && window.POS_CONFIG.SHOP_NAME) || 'Home Coffee Bar',
+    PROMPTPAY_ID: (window.POS_CONFIG && window.POS_CONFIG.PROMPTPAY_ID) || '0812345678',
+    DEFAULT_CHANNEL: (window.POS_CONFIG && window.POS_CONFIG.DEFAULT_CHANNEL) || 'EVENT',
+    CAPEX_BUDGET_THB: 7800
+  },
+  inventory: [
+    { Ingredient_ID:'ING-CB-BEAN',   Name:'Coffee (Cold Brew Blend)', Category:'Bean',       Unit:'g',   Pack_Price:500, Pack_Amt:1000, Unit_Cost:0.5,      Current_Stock:3000,  Reorder_Point:1500, Status:'ACTIVE' },
+    { Ingredient_ID:'ING-CB-CONC',   Name:'Cold Brew Concentrate',    Category:'Prepped',    Unit:'g',   Pack_Price:894, Pack_Amt:8250, Unit_Cost:0.108364, Current_Stock:8250,  Reorder_Point:2000, Status:'ACTIVE' },
+    { Ingredient_ID:'ING-FILT-BEAN', Name:'Filter Coffee (House SO)', Category:'Bean',       Unit:'g',   Pack_Price:380, Pack_Amt:125,  Unit_Cost:3.04,     Current_Stock:625,   Reorder_Point:150,  Status:'ACTIVE' },
+    { Ingredient_ID:'ING-MILK',      Name:'Fresh Milk',               Category:'Dairy',      Unit:'g',   Pack_Price:116, Pack_Amt:1000, Unit_Cost:0.116,    Current_Stock:5000,  Reorder_Point:1000, Status:'ACTIVE' },
+    { Ingredient_ID:'ING-WATER',     Name:'Brewing Water',            Category:'Water',      Unit:'g',   Pack_Price:12,  Pack_Amt:1000, Unit_Cost:0.012,    Current_Stock:20000, Reorder_Point:5000, Status:'ACTIVE' },
+    { Ingredient_ID:'ING-ICE',       Name:'Ice',                      Category:'Ice',        Unit:'g',   Pack_Price:25,  Pack_Amt:1000, Unit_Cost:0.025,    Current_Stock:10000, Reorder_Point:2000, Status:'ACTIVE' },
+    { Ingredient_ID:'ING-CUP-PL',    Name:'Plastic Cup with Lid',     Category:'Packaging',  Unit:'pcs', Pack_Price:172, Pack_Amt:50,   Unit_Cost:3.44,     Current_Stock:150,   Reorder_Point:50,   Status:'ACTIVE' },
+    { Ingredient_ID:'ING-CUP-PP',    Name:'Paper Cup (Hot)',          Category:'Packaging',  Unit:'pcs', Pack_Price:49,  Pack_Amt:25,   Unit_Cost:1.96,     Current_Stock:50,    Reorder_Point:20,   Status:'ACTIVE' },
+    { Ingredient_ID:'ING-FILTER',    Name:'Drip Filter Paper',        Category:'Consumable', Unit:'pcs', Pack_Price:386, Pack_Amt:100,  Unit_Cost:3.86,     Current_Stock:100,   Reorder_Point:30,   Status:'ACTIVE' },
+    { Ingredient_ID:'ING-PKG',       Name:'Batch / Retail Pkg',       Category:'Packaging',  Unit:'pcs', Pack_Price:45,  Pack_Amt:1,    Unit_Cost:45.0,     Current_Stock:20,    Reorder_Point:5,    Status:'ACTIVE' },
+    { Ingredient_ID:'ING-TEA-1',     Name:'Tea Base 1 (Set Cost)',    Category:'Tea',        Unit:'g',   Pack_Price:0,   Pack_Amt:1000, Unit_Cost:0,        Current_Stock:0,     Reorder_Point:500,  Status:'PENDING_COST' },
+    { Ingredient_ID:'ING-TEA-2',     Name:'Tea Base 2 (Set Cost)',    Category:'Tea',        Unit:'g',   Pack_Price:0,   Pack_Amt:1000, Unit_Cost:0,        Current_Stock:0,     Reorder_Point:500,  Status:'PENDING_COST' }
+  ],
+  batches: [
+    { Batch_ID:'BATCH-CB', Batch_Name:'Cold Brew Standard Batch', Output_Ingredient_ID:'ING-CB-CONC', Expected_Yield_Qty:8250, Input_Ingredient_ID:'ING-CB-BEAN', Input_Qty:1500 },
+    { Batch_ID:'BATCH-CB', Batch_Name:'Cold Brew Standard Batch', Output_Ingredient_ID:'ING-CB-CONC', Expected_Yield_Qty:8250, Input_Ingredient_ID:'ING-WATER',   Input_Qty:12000 }
+  ],
+  menu: [
+    { Item_ID:'DRK-01', Name:'Coldbrew Black', Category:'Cold Brew', Base_Price:90,  Allow_Bean_Mod:false, Allow_Milk_Mod:false, Allow_Sweetness:false, Active:true, Sort_Order:1 },
+    { Item_ID:'DRK-02', Name:'Coldbrew White', Category:'Cold Brew', Base_Price:100, Allow_Bean_Mod:false, Allow_Milk_Mod:true,  Allow_Sweetness:false, Active:true, Sort_Order:2 },
+    { Item_ID:'DRK-03', Name:'Hot Hand Drip',  Category:'Hand Drip', Base_Price:140, Allow_Bean_Mod:true,  Allow_Milk_Mod:false, Allow_Sweetness:false, Active:true, Sort_Order:3 },
+    { Item_ID:'DRK-04', Name:'Cold Hand Drip', Category:'Hand Drip', Base_Price:140, Allow_Bean_Mod:true,  Allow_Milk_Mod:false, Allow_Sweetness:false, Active:true, Sort_Order:4 },
+    { Item_ID:'DRK-05', Name:'Thai Tea',       Category:'Tea',       Base_Price:85,  Allow_Bean_Mod:false, Allow_Milk_Mod:false, Allow_Sweetness:false, Active:true, Sort_Order:5 }
+  ],
+  modifiers: [
+    { Mod_ID:'MOD-BEAN-HOUSE', Group:'Bean', Name:'House Single Origin (16g)', Price_Delta:0,  Linked_Ingredient_ID:'ING-FILT-BEAN', Deduct_Qty:16, Is_Default:true,  Active:true },
+    { Mod_ID:'MOD-BEAN-PREM',  Group:'Bean', Name:'Guest / Micro-lot (16g)',   Price_Delta:40, Linked_Ingredient_ID:'ING-FILT-BEAN', Deduct_Qty:16, Is_Default:false, Active:true },
+    { Mod_ID:'MOD-MILK-FRESH', Group:'Milk', Name:'Fresh Milk (75g)',          Price_Delta:0,  Linked_Ingredient_ID:'ING-MILK',      Deduct_Qty:75, Is_Default:true,  Active:true }
+  ],
+  bom: [
+    { Recipe_ID:'REC-01', Item_ID:'DRK-01', Ingredient_ID:'ING-CB-CONC', Qty_Per_Serve:75,  Condition:'ALL' },
+    { Recipe_ID:'REC-02', Item_ID:'DRK-01', Ingredient_ID:'ING-WATER',   Qty_Per_Serve:75,  Condition:'ALL' },
+    { Recipe_ID:'REC-03', Item_ID:'DRK-01', Ingredient_ID:'ING-ICE',     Qty_Per_Serve:30,  Condition:'ALL' },
+    { Recipe_ID:'REC-04', Item_ID:'DRK-01', Ingredient_ID:'ING-CUP-PL',  Qty_Per_Serve:1,   Condition:'TAKEAWAY' },
+    { Recipe_ID:'REC-05', Item_ID:'DRK-02', Ingredient_ID:'ING-CB-CONC', Qty_Per_Serve:75,  Condition:'ALL' },
+    { Recipe_ID:'REC-06', Item_ID:'DRK-02', Ingredient_ID:'ING-ICE',     Qty_Per_Serve:30,  Condition:'ALL' },
+    { Recipe_ID:'REC-07', Item_ID:'DRK-02', Ingredient_ID:'ING-CUP-PL',  Qty_Per_Serve:1,   Condition:'TAKEAWAY' },
+    { Recipe_ID:'REC-08', Item_ID:'DRK-03', Ingredient_ID:'ING-WATER',   Qty_Per_Serve:250, Condition:'ALL' },
+    { Recipe_ID:'REC-09', Item_ID:'DRK-03', Ingredient_ID:'ING-FILTER',  Qty_Per_Serve:1,   Condition:'ALL' },
+    { Recipe_ID:'REC-10', Item_ID:'DRK-03', Ingredient_ID:'ING-CUP-PP',  Qty_Per_Serve:1,   Condition:'TAKEAWAY' },
+    { Recipe_ID:'REC-11', Item_ID:'DRK-04', Ingredient_ID:'ING-WATER',   Qty_Per_Serve:150, Condition:'ALL' },
+    { Recipe_ID:'REC-12', Item_ID:'DRK-04', Ingredient_ID:'ING-ICE',     Qty_Per_Serve:130, Condition:'ALL' },
+    { Recipe_ID:'REC-13', Item_ID:'DRK-04', Ingredient_ID:'ING-FILTER',  Qty_Per_Serve:1,   Condition:'ALL' },
+    { Recipe_ID:'REC-14', Item_ID:'DRK-04', Ingredient_ID:'ING-CUP-PL',  Qty_Per_Serve:1,   Condition:'TAKEAWAY' },
+    { Recipe_ID:'REC-15', Item_ID:'DRK-05', Ingredient_ID:'ING-TEA-1',   Qty_Per_Serve:75,  Condition:'ALL' },
+    { Recipe_ID:'REC-16', Item_ID:'DRK-05', Ingredient_ID:'ING-MILK',    Qty_Per_Serve:75,  Condition:'ALL' },
+    { Recipe_ID:'REC-17', Item_ID:'DRK-05', Ingredient_ID:'ING-ICE',     Qty_Per_Serve:50,  Condition:'ALL' },
+    { Recipe_ID:'REC-18', Item_ID:'DRK-05', Ingredient_ID:'ING-CUP-PL',  Qty_Per_Serve:1,   Condition:'TAKEAWAY' }
+  ]
+};
+
+/* ============================================================================
+ * 2. APPLICATION STATE & STORAGE
+ * ============================================================================ */
+let appCfg = loadCfg();
+let db = loadLocalDb();
+let localOrders = JSON.parse(localStorage.getItem('pos_local_orders') || '[]');
+let localExpenses = JSON.parse(localStorage.getItem('pos_local_expenses') || '[]');
+let localLedger = JSON.parse(localStorage.getItem('pos_local_ledger') || '[]');
+let pendingQueue = JSON.parse(localStorage.getItem('pos_pending_queue') || '[]');
+
+let state = {
+  tab: 'pos',
+  bomTab: 'stock',
+  category: 'ALL',
+  channel: appCfg.DEFAULT_CHANNEL || 'EVENT',
+  orderType: 'TAKEAWAY',
+  cart: [],
+  editingDrinkId: 'DRK-01',
+  kdsPrevIds: new Set(),
+  kdsTimer: null,
+  charts: {},
+  plannerTargets: { 'DRK-01': 40, 'DRK-02': 60, 'DRK-03': 10, 'DRK-04': 20, 'DRK-05': 0 }
+};
+
+function loadCfg() {
+  const saved = JSON.parse(localStorage.getItem('pos_cfg_override') || '{}');
+  return Object.assign({
+    API_URL: '', API_PIN: '1234', PROMPTPAY_ID: '0812345678',
+    SHOP_NAME: 'Home Coffee Bar', DEFAULT_CHANNEL: 'EVENT', KDS_POLL_MS: 6000
+  }, window.POS_CONFIG || {}, saved);
+}
+
+function loadLocalDb() {
+  const cached = localStorage.getItem('pos_db_cache');
+  return cached ? JSON.parse(cached) : JSON.parse(JSON.stringify(DEFAULT_DATA));
+}
+
+function saveLocalState() {
+  localStorage.setItem('pos_db_cache', JSON.stringify(db));
+  localStorage.setItem('pos_local_orders', JSON.stringify(localOrders));
+  localStorage.setItem('pos_local_expenses', JSON.stringify(localExpenses));
+  localStorage.setItem('pos_local_ledger', JSON.stringify(localLedger));
+  localStorage.setItem('pos_pending_queue', JSON.stringify(pendingQueue));
+  updatePendingBadge();
+}
+
+function isLiveApi() { return Boolean(appCfg.API_URL && appCfg.API_URL.startsWith('http')); }
+
+/* ============================================================================
+ * 3. PROMPTPAY EMVCo QR GENERATOR (THAI STANDARD WITH CRC16-CCITT-FALSE)
+ * ============================================================================ */
+function crc16CcittFalse(str) {
+  let crc = 0xFFFF;
+  for (let i = 0; i < str.length; i++) {
+    crc ^= (str.charCodeAt(i) << 8);
+    for (let j = 0; j < 8; j++) {
+      crc = (crc & 0x8000) ? (((crc << 1) ^ 0x1021) & 0xFFFF) : ((crc << 1) & 0xFFFF);
+    }
+  }
+  return crc.toString(16).toUpperCase().padStart(4, '0');
+}
+
+function buildPromptPayPayload(target, amount) {
+  const digits = String(target || '').replace(/\D/g, '');
+  let subTag = '01', formatted = digits;
+  if (digits.length === 10 && digits.startsWith('0')) { subTag = '01'; formatted = '0066' + digits.slice(1); }
+  else if (digits.length === 13) { subTag = '02'; formatted = digits; }
+  else if (digits.length === 15) { subTag = '03'; formatted = digits; }
+
+  const tlv = (t, v) => t + String(v.length).padStart(2, '0') + v;
+  const merchant = tlv('00', 'A000000677010111') + tlv(subTag, formatted);
+  let payload = tlv('00', '01') + tlv('01', amount > 0 ? '12' : '11') + tlv('29', merchant) + tlv('58', 'TH') + tlv('53', '764');
+  if (amount > 0) payload += tlv('54', Number(amount).toFixed(2));
+  payload += '6304';
+  return payload + crc16CcittFalse(payload);
+}
+
+/* ============================================================================
+ * 4. API CLIENT (ZERO-PREFLIGHT CORS + OFFLINE SAFETY)
+ * ============================================================================ */
+async function apiGet(params) {
+  const qs = new URLSearchParams(params).toString();
+  const res = await fetch(appCfg.API_URL + '?' + qs, { method: 'GET' });
+  const data = await res.json();
+  if (!data.ok) throw new Error(data.error || 'API GET failed');
+  return data;
+}
+
+async function apiPost(action, payload) {
+  const res = await fetch(appCfg.API_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ pin: appCfg.API_PIN, action: action, payload: payload })
+  });
+  const data = await res.json();
+  if (!data.ok) throw new Error(data.error || 'API POST failed');
+  return data;
+}
+
+async function refreshAll(showMsg) {
+  updateConnHeader();
+  if (isLiveApi()) {
+    try {
+      const data = await apiGet({ action: 'bootstrap' });
+      db.settings = data.settings || db.settings;
+      db.menu = data.menu || db.menu;
+      db.modifiers = data.modifiers || db.modifiers;
+      db.bom = data.bom || db.bom;
+      db.inventory = data.inventory || db.inventory;
+      db.batches = data.batches || db.batches;
+      if (db.settings.PROMPTPAY_ID && !JSON.parse(localStorage.getItem('pos_cfg_override') || '{}').PROMPTPAY_ID) {
+        appCfg.PROMPTPAY_ID = String(db.settings.PROMPTPAY_ID);
+      }
+      saveLocalState();
+      if (showMsg) toast('Synced with Google Sheets');
+    } catch (err) {
+      toast('Offline / Sync error: ' + err.message, true);
+    }
+  } else if (showMsg) {
+    toast('Running in Local Demo mode — click ⚙ Setup to connect Google Sheets');
+  }
+  recomputeLocalDerivedMenu();
+  renderAllViews();
+}
+
+function recomputeLocalDerivedMenu() {
+  const invMap = {};
+  db.inventory.forEach(i => {
+    i.Unit_Cost = Number(i.Pack_Amt) > 0 ? Number(i.Pack_Price) / Number(i.Pack_Amt) : 0;
+    invMap[i.Ingredient_ID] = i;
+  });
+  db.menu.forEach(item => {
+    const fixed = db.bom.filter(b => b.Item_ID === item.Item_ID);
+    let cogs = 0, maxCups = 999999;
+    fixed.forEach(b => {
+      const ing = invMap[b.Ingredient_ID];
+      const q = Number(b.Qty_Per_Serve || 0);
+      if (ing && q > 0) {
+        cogs += q * ing.Unit_Cost;
+        if (ing.Status === 'ACTIVE') maxCups = Math.min(maxCups, Math.floor(Math.max(0, Number(ing.Current_Stock)) / q));
+      }
+    });
+    if (item.Allow_Bean_Mod) {
+      const defB = db.modifiers.find(m => m.Group === 'Bean' && m.Is_Default && m.Active);
+      if (defB && invMap[defB.Linked_Ingredient_ID]) {
+        const ing = invMap[defB.Linked_Ingredient_ID];
+        cogs += Number(defB.Deduct_Qty) * ing.Unit_Cost;
+        maxCups = Math.min(maxCups, Math.floor(Math.max(0, Number(ing.Current_Stock)) / Number(defB.Deduct_Qty)));
+      }
+    }
+    if (item.Allow_Milk_Mod) {
+      const defM = db.modifiers.find(m => m.Group === 'Milk' && m.Is_Default && m.Active);
+      if (defM && invMap[defM.Linked_Ingredient_ID]) {
+        const ing = invMap[defM.Linked_Ingredient_ID];
+        cogs += Number(defM.Deduct_Qty) * ing.Unit_Cost;
+        maxCups = Math.min(maxCups, Math.floor(Math.max(0, Number(ing.Current_Stock)) / Number(defM.Deduct_Qty)));
+      }
+    }
+    item.Est_COGS = Number(cogs.toFixed(4));
+    item.Est_GP = Number((Number(item.Base_Price) - cogs).toFixed(4));
+    item.Est_GM_Pct = Number(item.Base_Price) > 0 ? Number(((item.Est_GP / Number(item.Base_Price)) * 100).toFixed(1)) : 0;
+    item.Max_Cups_Buildable = maxCups === 999999 ? 0 : maxCups;
+  });
+}
+
+/* ============================================================================
+ * 5. NAVIGATION & COMMON UI
+ * ============================================================================ */
+function switchTab(t) {
+  state.tab = t;
+  ['pos', 'kds', 'bom', 'analytics'].forEach(id => {
+    document.getElementById('view-' + id).classList.toggle('hidden', id !== t);
+    document.getElementById('tab-' + id).classList.toggle('tab-active', id === t);
+  });
+  if (t === 'kds') loadKds();
+  if (t === 'bom') renderBomView();
+  if (t === 'analytics') loadAnalytics();
+}
+
+function switchBomTab(sub) {
+  state.bomTab = sub;
+  ['stock', 'batch', 'recipes', 'planner'].forEach(id => {
+    document.getElementById('bom-' + id).classList.toggle('hidden', id !== sub);
+    document.getElementById('bomtab-' + id).classList.toggle('tab-active', id === sub);
+  });
+  renderBomView();
+}
+
+function updateConnHeader() {
+  const shop = appCfg.SHOP_NAME || (db.settings && db.settings.SHOP_NAME) || 'Home Coffee Bar';
+  document.getElementById('headerShopName').textContent = shop;
+  const badge = document.getElementById('connBadge');
+  if (isLiveApi()) {
+    badge.textContent = 'LIVE SHEETS';
+    badge.className = 'text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-semibold';
+  } else {
+    badge.textContent = 'LOCAL DEMO';
+    badge.className = 'text-[11px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-semibold';
+  }
+  const lowCnt = db.inventory.filter(i => i.Status === 'ACTIVE' && Number(i.Current_Stock) <= Number(i.Reorder_Point)).length;
+  const lb = document.getElementById('lowStockBadge');
+  lb.textContent = lowCnt;
+  lb.classList.toggle('hidden', lowCnt === 0);
+  updatePendingBadge();
+}
+
+function updatePendingBadge() {
+  const btn = document.getElementById('syncQueueBtn');
+  document.getElementById('pendingCount').textContent = pendingQueue.length;
+  btn.classList.toggle('hidden', pendingQueue.length === 0);
+}
+
+function renderAllViews() {
+  updateConnHeader();
+  renderPosCategories();
+  renderPosMenu();
+  renderCart();
+  if (state.tab === 'bom') renderBomView();
+  if (state.tab === 'kds') loadKds();
+  if (state.tab === 'analytics') loadAnalytics();
+}
+
+function toast(msg, isErr) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.className = 'fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl font-semibold text-sm shadow-2xl ' +
+    (isErr ? 'bg-rose-500 text-white' : 'bg-emerald-400 text-slate-950');
+  el.classList.remove('hidden');
+  clearTimeout(window._toastT);
+  window._toastT = setTimeout(() => el.classList.add('hidden'), 3200);
+}
+
+function openModal(html) {
+  document.getElementById('modalContent').innerHTML = html;
+  document.getElementById('modalBackdrop').classList.remove('hidden');
+}
+function closeModal() { document.getElementById('modalBackdrop').classList.add('hidden'); }
+document.getElementById('modalBackdrop').addEventListener('click', e => { if (e.target.id === 'modalBackdrop') closeModal(); });
+
+/* ============================================================================
+ * 6. VIEW 1: POS REGISTER, MODIFIERS, PROMPTPAY QR & RECEIPT
+ * ============================================================================ */
+function setChannel(c) {
+  state.channel = c;
+  ['EVENT', 'HOME'].forEach(x => document.getElementById('ch-' + x).className = 'px-3 py-1 rounded-lg ' + (c === x ? 'bg-amber-500 text-slate-950 font-bold' : 'text-slate-400'));
+  renderCart();
+}
+function setOrderType(t) {
+  state.orderType = t;
+  ['TAKEAWAY', 'DINE_IN'].forEach(x => document.getElementById('ot-' + x).className = 'px-3 py-1 rounded-lg ' + (t === x ? 'bg-sky-500 text-slate-950 font-bold' : 'text-slate-400'));
+  renderCart();
+}
+
+function renderPosCategories() {
+  const cats = ['ALL', ...new Set(db.menu.filter(m => m.Active).map(m => m.Category))];
+  document.getElementById('posCategoryBar').innerHTML = cats.map(c =>
+    `<button onclick="state.category='${c}';renderPosCategories();renderPosMenu();" class="px-3 py-1.5 rounded-xl text-xs font-bold btn-tap ${state.category === c ? 'bg-amber-500 text-slate-950' : 'bg-slate-900 text-slate-300 border border-white/10'}">${c}</button>`
+  ).join('');
+}
+
+function renderPosMenu() {
+  const list = db.menu.filter(m => m.Active && (state.category === 'ALL' || m.Category === state.category));
+  document.getElementById('posMenuGrid').innerHTML = list.map(m => {
+    const low = m.Max_Cups_Buildable <= 10;
+    const stockColor = m.Max_Cups_Buildable === 0 ? 'bg-rose-500/20 text-rose-300' : (low ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/15 text-emerald-300');
+    return `
+      <button onclick="handleDrinkTap('${m.Item_ID}')" class="glass hover:border-amber-500/50 rounded-2xl p-4 text-left flex flex-col justify-between min-h-[132px] transition btn-tap">
+        <div class="flex items-start justify-between gap-2">
+          <span class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">${m.Category}</span>
+          <span class="text-[10px] px-2 py-0.5 rounded-full font-bold ${stockColor}">${m.Max_Cups_Buildable} cups left</span>
+        </div>
+        <div class="my-2">
+          <div class="font-bold text-base leading-snug">${m.Name}</div>
+          <div class="text-[11px] text-slate-400 mt-0.5">${m.Allow_Bean_Mod ? 'Select Bean' : (m.Allow_Milk_Mod ? 'Select Milk' : '1-Tap Add')}</div>
+        </div>
+        <div class="flex items-baseline justify-between">
+          <span class="font-black text-xl text-amber-400">฿${Number(m.Base_Price).toFixed(0)}</span>
+          <span class="text-[10px] text-slate-500">GM ${m.Est_GM_Pct}%</span>
+        </div>
+      </button>
+    `;
+  }).join('');
+}
+
+function handleDrinkTap(itemId) {
+  const item = db.menu.find(m => m.Item_ID === itemId);
+  if (!item) return;
+  if (!item.Allow_Bean_Mod && !item.Allow_Milk_Mod) {
+    addToCart(item, []);
+    return;
+  }
+  const beanMods = item.Allow_Bean_Mod ? db.modifiers.filter(m => m.Group === 'Bean' && m.Active) : [];
+  const milkMods = item.Allow_Milk_Mod ? db.modifiers.filter(m => m.Group === 'Milk' && m.Active) : [];
+
+  openModal(`
+    <div class="flex justify-between items-center mb-3">
+      <div><h3 class="font-bold text-lg">${item.Name}</h3><p class="text-xs text-slate-400">Base price ฿${item.Base_Price}</p></div>
+      <button onclick="closeModal()" class="text-slate-400 text-xl">&times;</button>
+    </div>
+    ${beanMods.length ? `
+      <div class="mb-4">
+        <div class="text-xs font-bold text-slate-300 mb-2">Choose Coffee Bean</div>
+        <div class="space-y-1.5">
+          ${beanMods.map((b, idx) => `
+            <label class="flex items-center justify-between p-2.5 rounded-xl bg-slate-900 border border-white/10 cursor-pointer">
+              <span class="flex items-center gap-2 text-sm"><input type="radio" name="modBean" value="${b.Mod_ID}" ${(b.Is_Default || idx===0)?'checked':''} class="accent-amber-500" /> ${b.Name}</span>
+              <span class="text-xs font-bold text-amber-400">${Number(b.Price_Delta) > 0 ? '+฿'+b.Price_Delta : 'Included'}</span>
+            </label>`).join('')}
+        </div>
+      </div>` : ''}
+    ${milkMods.length ? `
+      <div class="mb-4">
+        <div class="text-xs font-bold text-slate-300 mb-2">Choose Milk</div>
+        <div class="space-y-1.5">
+          ${milkMods.map((m, idx) => `
+            <label class="flex items-center justify-between p-2.5 rounded-xl bg-slate-900 border border-white/10 cursor-pointer">
+              <span class="flex items-center gap-2 text-sm"><input type="radio" name="modMilk" value="${m.Mod_ID}" ${(m.Is_Default || idx===0)?'checked':''} class="accent-amber-500" /> ${m.Name}</span>
+              <span class="text-xs font-bold text-amber-400">${Number(m.Price_Delta) > 0 ? '+฿'+m.Price_Delta : 'Included'}</span>
+            </label>`).join('')}
+        </div>
+      </div>` : ''}
+    <button onclick="confirmModAdd('${item.Item_ID}')" class="w-full py-3 rounded-xl bg-amber-500 text-slate-950 font-black text-sm btn-tap">Add to Order</button>
+  `);
+}
+
+function confirmModAdd(itemId) {
+  const item = db.menu.find(m => m.Item_ID === itemId);
+  const ids = [];
+  const b = document.querySelector('input[name="modBean"]:checked');
+  const m = document.querySelector('input[name="modMilk"]:checked');
+  if (b) ids.push(b.value);
+  if (m) ids.push(m.value);
+  addToCart(item, ids);
+  closeModal();
+}
+
+function addToCart(item, modifierIds) {
+  const key = item.Item_ID + '|' + modifierIds.slice().sort().join(',');
+  const existing = state.cart.find(c => c.key === key);
+  if (existing) {
+    existing.qty += 1;
+  } else {
+    const mods = modifierIds.map(id => db.modifiers.find(m => m.Mod_ID === id)).filter(Boolean);
+    const delta = mods.reduce((s, m) => s + Number(m.Price_Delta || 0), 0);
+    state.cart.push({
+      key, itemId: item.Item_ID, name: item.Name,
+      unitPrice: Number(item.Base_Price) + delta,
+      modifierIds, modLabels: mods.map(m => m.Name), qty: 1
+    });
+  }
+  renderCart();
+}
+
+function changeCartQty(idx, delta) {
+  state.cart[idx].qty += delta;
+  if (state.cart[idx].qty <= 0) state.cart.splice(idx, 1);
+  renderCart();
+}
+
+function clearCart() {
+  state.cart = [];
+  document.getElementById('cartDiscount').value = 0;
+  document.getElementById('cartNote').value = '';
+  renderCart();
+}
+
+function getCartTotals() {
+  const subtotal = state.cart.reduce((s, c) => s + c.unitPrice * c.qty, 0);
+  const discount = Math.max(0, Number(document.getElementById('cartDiscount').value || 0));
+  const total = Math.max(0, subtotal - discount);
+  return { subtotal, discount, total };
+}
+
+function renderCart() {
+  document.getElementById('cartMeta').textContent = `${state.channel} · ${state.orderType.replace('_', '-')}`;
+  const list = document.getElementById('cartItemsList');
+  if (!state.cart.length) {
+    list.innerHTML = `<div class="py-12 text-center text-xs text-slate-500">Tap drinks on the left to start an order</div>`;
+  } else {
+    list.innerHTML = state.cart.map((c, idx) => `
+      <div class="py-2.5 flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <div class="font-semibold text-sm truncate">${c.name}</div>
+          ${c.modLabels.length ? `<div class="text-[11px] text-amber-300/90">${c.modLabels.join(' · ')}</div>` : ''}
+          <div class="text-xs text-slate-400">฿${c.unitPrice} × ${c.qty} = <span class="text-white font-bold">฿${c.unitPrice * c.qty}</span></div>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button onclick="changeCartQty(${idx},-1)" class="w-7 h-7 rounded-lg bg-slate-800 font-bold text-sm btn-tap">-</button>
+          <span class="w-5 text-center text-xs font-bold">${c.qty}</span>
+          <button onclick="changeCartQty(${idx},1)" class="w-7 h-7 rounded-lg bg-slate-800 font-bold text-sm btn-tap">+</button>
+        </div>
+      </div>`).join('');
+  }
+  const { subtotal, total } = getCartTotals();
+  document.getElementById('cartSubtotal').textContent = '฿' + subtotal.toFixed(0);
+  document.getElementById('cartTotal').textContent = '฿' + total.toFixed(0);
+}
+
+function openCheckoutModal(method) {
+  if (!state.cart.length) return toast('Add at least one drink first', true);
+  const { total } = getCartTotals();
+
+  if (method === 'QR') {
+    const ppId = appCfg.PROMPTPAY_ID || '0812345678';
+    const payload = buildPromptPayPayload(ppId, total);
+    openModal(`
+      <div class="flex justify-between items-center mb-3">
+        <h3 class="font-bold text-lg">PromptPay QR Checkout</h3>
+        <button onclick="closeModal()" class="text-slate-400 text-xl">&times;</button>
+      </div>
+      <div class="text-center space-y-3">
+        <div class="text-3xl font-black text-amber-400">฿${total.toFixed(2)}</div>
+        <div class="inline-block bg-white p-3.5 rounded-2xl"><div id="qrCanvas"></div></div>
+        <div class="text-xs text-slate-400">PromptPay ID: <span class="text-slate-200 font-mono">${ppId}</span></div>
+        <button id="confirmOrderBtn" onclick="finalizeOrder('QR', ${total})" class="w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm btn-tap">Confirm Payment Received</button>
+      </div>
+    `);
+    new QRCode(document.getElementById('qrCanvas'), { text: payload, width: 210, height: 210, correctLevel: QRCode.CorrectLevel.M });
+  } else {
+    openModal(`
+      <div class="flex justify-between items-center mb-3">
+        <h3 class="font-bold text-lg">Cash Checkout</h3>
+        <button onclick="closeModal()" class="text-slate-400 text-xl">&times;</button>
+      </div>
+      <div class="space-y-3">
+        <div class="flex justify-between items-baseline bg-slate-900 p-3 rounded-xl border border-white/10">
+          <span class="text-xs text-slate-400">Amount Due</span>
+          <span class="text-2xl font-black text-amber-400">฿${total.toFixed(2)}</span>
+        </div>
+        <div>
+          <label class="text-xs text-slate-400">Cash Received (฿)</label>
+          <input id="cashInput" type="number" value="${total}" oninput="updateCashChange(${total})" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-xl px-3 py-2.5 text-xl font-bold text-white" />
+        </div>
+        <div class="grid grid-cols-4 gap-1.5 text-xs font-bold">
+          ${[total, 100, 500, 1000].map(v => `<button onclick="document.getElementById('cashInput').value=${v};updateCashChange(${total});" class="py-2 rounded-lg bg-slate-800 hover:bg-slate-700 btn-tap">฿${v}</button>`).join('')}
+        </div>
+        <div class="flex justify-between items-baseline bg-emerald-500/10 border border-emerald-500/30 p-3 rounded-xl">
+          <span class="text-xs text-emerald-300 font-semibold">Change Due</span>
+          <span id="cashChangeDisplay" class="text-2xl font-black text-emerald-400">฿0.00</span>
+        </div>
+        <button id="confirmOrderBtn" onclick="finalizeOrder('CASH', Number(document.getElementById('cashInput').value||${total}))" class="w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm btn-tap">Complete Cash Sale</button>
+      </div>
+    `);
+  }
+}
+
+function updateCashChange(total) {
+  const rec = Number(document.getElementById('cashInput').value || 0);
+  const ch = Math.max(0, rec - total);
+  document.getElementById('cashChangeDisplay').textContent = '฿' + ch.toFixed(2);
+}
+
+async function finalizeOrder(paymentMethod, cashReceived) {
+  const btn = document.getElementById('confirmOrderBtn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving order...'; }
+  const { subtotal, discount, total } = getCartTotals();
+  const now = new Date();
+  const clientOrderId = 'ORD-' + now.toISOString().replace(/[-:TZ.]/g, '').slice(0, 14) + '-' + Math.floor(Math.random() * 90 + 10);
+
+  const payload = {
+    clientOrderId,
+    clientTimestamp: now.toISOString(),
+    channel: state.channel,
+    orderType: state.orderType,
+    discount,
+    paymentMethod,
+    cashReceived,
+    notes: document.getElementById('cartNote').value.trim(),
+    items: state.cart.map(c => ({ itemId: c.itemId, qty: c.qty, modifierIds: c.modifierIds }))
+  };
+
+  let receipt = null;
+  // Always apply local deduction immediately for 0ms iPad feedback
+  const localRec = applyOrderLocally(payload, subtotal, total);
+
+  if (isLiveApi()) {
+    try {
+      const res = await apiPost('createOrder', payload);
+      receipt = res.receipt;
+      toast('Order #' + receipt.dailyNo + ' saved to Sheets!');
+      refreshAll(false);
+    } catch (err) {
+      pendingQueue.push(payload);
+      saveLocalState();
+      receipt = localRec;
+      toast('No signal — Order queued locally to sync later!', true);
+    }
+  } else {
+    receipt = localRec;
+    toast('Order #' + receipt.dailyNo + ' logged (Local Demo)');
+  }
+
+  clearCart();
+  recomputeLocalDerivedMenu();
+  renderPosMenu();
+  showReceiptModal(receipt);
+}
+
+function applyOrderLocally(payload, subtotal, total) {
+  const now = new Date(payload.clientTimestamp);
+  const todayKey = now.toISOString().slice(0, 10);
+  const dailyNo = localOrders.filter(o => String(o.Timestamp).slice(0, 10) === todayKey).length + 1;
+  const invMap = {};
+  db.inventory.forEach(i => invMap[i.Ingredient_ID] = i);
+  const modMap = {};
+  db.modifiers.forEach(m => modMap[m.Mod_ID] = m);
+
+  let orderCogs = 0;
+  const receiptItems = [];
+  payload.items.forEach(ci => {
+    const m = db.menu.find(x => x.Item_ID === ci.itemId);
+    if (!m) return;
+    let unitCogs = 0, modDelta = 0;
+    const mods = [];
+    db.bom.filter(b => b.Item_ID === ci.itemId && (b.Condition === 'ALL' || b.Condition === payload.orderType)).forEach(b => {
+      const ing = invMap[b.Ingredient_ID];
+      if (!ing) return;
+      const d = Number(b.Qty_Per_Serve) * ci.qty;
+      ing.Current_Stock = Number((Number(ing.Current_Stock) - d).toFixed(2));
+      unitCogs += Number(b.Qty_Per_Serve) * Number(ing.Unit_Cost);
+      localLedger.push({ Timestamp: now.toISOString(), Ingredient_ID: b.Ingredient_ID, Change_Qty: -d, Cost_Impact: -(d * ing.Unit_Cost), Reason: 'SALE', Ref_ID: payload.clientOrderId });
+    });
+    (ci.modifierIds || []).forEach(mid => {
+      const mod = modMap[mid];
+      if (!mod) return;
+      modDelta += Number(mod.Price_Delta || 0);
+      mods.push({ id: mod.Mod_ID, name: mod.Name });
+      if (mod.Linked_Ingredient_ID && Number(mod.Deduct_Qty) > 0 && invMap[mod.Linked_Ingredient_ID]) {
+        const ing = invMap[mod.Linked_Ingredient_ID];
+        const d = Number(mod.Deduct_Qty) * ci.qty;
+        ing.Current_Stock = Number((Number(ing.Current_Stock) - d).toFixed(2));
+        unitCogs += Number(mod.Deduct_Qty) * Number(ing.Unit_Cost);
+        localLedger.push({ Timestamp: now.toISOString(), Ingredient_ID: mod.Linked_Ingredient_ID, Change_Qty: -d, Cost_Impact: -(d * ing.Unit_Cost), Reason: 'SALE', Ref_ID: payload.clientOrderId });
+      }
+    });
+    const unitPrice = Number(m.Base_Price) + modDelta;
+    orderCogs += unitCogs * ci.qty;
+    receiptItems.push({ Item_Name: m.Name, name: m.Name, Qty: ci.qty, qty: ci.qty, unitPrice, lineTotal: unitPrice * ci.qty, lineCogs: unitCogs * ci.qty, Modifiers: mods, modifiers: mods });
+  });
+
+  const changeDue = payload.paymentMethod === 'CASH' ? Math.max(0, payload.cashReceived - total) : 0;
+  localOrders.push({
+    Order_ID: payload.clientOrderId, Daily_No: dailyNo, Timestamp: now.toISOString(),
+    Channel: payload.channel, Order_Type: payload.orderType, Subtotal: subtotal, Discount: payload.discount,
+    Total: total, Total_COGS: Number(orderCogs.toFixed(2)), Gross_Profit: Number((total - orderCogs).toFixed(2)),
+    Payment_Method: payload.paymentMethod, Cash_Received: payload.cashReceived, Change_Due: changeDue,
+    KDS_Status: 'QUEUED', Notes: payload.notes, items: receiptItems
+  });
+  saveLocalState();
+  return {
+    orderId: payload.clientOrderId, dailyNo, timestamp: now.toISOString(),
+    channel: payload.channel, orderType: payload.orderType, items: receiptItems,
+    subtotal, discount: payload.discount, total, paymentMethod: payload.paymentMethod,
+    cashReceived: payload.cashReceived, changeDue, notes: payload.notes
+  };
+}
+
+async function syncPendingOrders() {
+  if (!isLiveApi()) return toast('Connect Google Sheets in ⚙ Setup first', true);
+  let synced = 0;
+  const remaining = [];
+  for (const ord of pendingQueue) {
+    try { await apiPost('createOrder', ord); synced++; }
+    catch (e) { remaining.push(ord); }
+  }
+  pendingQueue = remaining;
+  saveLocalState();
+  toast(`Synced ${synced} queued order(s)` + (remaining.length ? `, ${remaining.length} still pending` : ''));
+  refreshAll(false);
+}
+
+function showReceiptModal(r) {
+  const shop = appCfg.SHOP_NAME || 'Home Coffee Bar';
+  const timeStr = new Date(r.timestamp).toLocaleString();
+  const receiptHtml = `
+    <div id="receiptBox" class="bg-white text-slate-900 rounded-xl p-4 font-mono text-xs space-y-2">
+      <div class="text-center border-b border-dashed border-slate-400 pb-2">
+        <div class="font-black text-base">${shop}</div>
+        <div>Order #${r.dailyNo} · ${r.channel} (${r.orderType})</div>
+        <div class="text-[10px] text-slate-600">${timeStr}</div>
+      </div>
+      <div class="space-y-1 border-b border-dashed border-slate-400 pb-2">
+        ${(r.items || []).map(i => `
+          <div class="flex justify-between">
+            <span>${i.qty || i.Qty}x ${i.name || i.Item_Name}</span>
+            <span>฿${Number(i.lineTotal || i.Line_Total).toFixed(0)}</span>
+          </div>
+          ${(i.modifiers || i.Modifiers || []).length ? `<div class="text-[10px] text-slate-600 pl-3">+ ${(i.modifiers || i.Modifiers).map(m => m.name).join(', ')}</div>` : ''}
+        `).join('')}
+      </div>
+      <div class="space-y-0.5">
+        ${r.discount > 0 ? `<div class="flex justify-between"><span>Discount</span><span>-฿${Number(r.discount).toFixed(0)}</span></div>` : ''}
+        <div class="flex justify-between font-black text-sm"><span>TOTAL</span><span>฿${Number(r.total).toFixed(2)}</span></div>
+        <div class="flex justify-between text-[11px]"><span>Paid (${r.paymentMethod})</span><span>฿${Number(r.cashReceived || r.total).toFixed(2)}</span></div>
+        ${r.paymentMethod === 'CASH' ? `<div class="flex justify-between text-[11px]"><span>Change</span><span>฿${Number(r.changeDue || 0).toFixed(2)}</span></div>` : ''}
+      </div>
+      ${r.notes ? `<div class="pt-1 border-t border-dashed border-slate-400 text-[11px]">Note: ${r.notes}</div>` : ''}
+      <div class="text-center pt-2 text-[10px] text-slate-500">Thank you for visiting!</div>
+    </div>
+  `;
+  openModal(`
+    <div class="flex justify-between items-center mb-3">
+      <h3 class="font-bold text-base">Digital Receipt (#${r.dailyNo})</h3>
+      <button onclick="closeModal()" class="text-slate-400 text-xl">&times;</button>
+    </div>
+    ${receiptHtml}
+    <div class="grid grid-cols-2 gap-2 mt-3">
+      <button onclick="printHtml(document.getElementById('receiptBox').outerHTML)" class="py-2.5 rounded-xl bg-slate-800 text-xs font-bold border border-white/10 btn-tap">Print (80mm)</button>
+      <button onclick="closeModal()" class="py-2.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-black btn-tap">Next Customer</button>
+    </div>
+  `);
+}
+
+function printHtml(html) {
+  const pa = document.getElementById('printArea');
+  pa.innerHTML = html;
+  pa.classList.remove('hidden');
+  window.print();
+  pa.classList.add('hidden');
+}
+
+/* ============================================================================
+ * 7. VIEW 2: WINDOWS KDS (BARISTA TICKET QUEUE)
+ * ============================================================================ */
+function playChime() {
+  if (!document.getElementById('kdsSoundToggle').checked) return;
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = 'sine'; o.frequency.setValueAtTime(880, ctx.currentTime);
+    o.frequency.exponentialRampToValueAtTime(1320, ctx.currentTime + 0.14);
+    g.gain.setValueAtTime(0.18, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
+    o.connect(g); g.connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 0.45);
+  } catch (e) {}
+}
+
+async function loadKds() {
+  let queue = [], recentDone = [];
+  if (isLiveApi()) {
+    try {
+      const res = await apiGet({ action: 'kds' });
+      queue = res.queue || [];
+      recentDone = res.recentDone || [];
+    } catch (e) {
+      queue = localOrders.filter(o => o.KDS_Status === 'QUEUED');
+      recentDone = localOrders.filter(o => o.KDS_Status === 'DONE').slice(-8).reverse();
+    }
+  } else {
+    queue = localOrders.filter(o => o.KDS_Status === 'QUEUED');
+    recentDone = localOrders.filter(o => o.KDS_Status === 'DONE').slice(-8).reverse();
+  }
+
+  const badge = document.getElementById('kdsCountBadge');
+  badge.textContent = queue.length;
+  badge.classList.toggle('hidden', queue.length === 0);
+
+  if (queue.some(q => !state.kdsPrevIds.has(q.Order_ID)) && state.kdsPrevIds.size > 0) playChime();
+  state.kdsPrevIds = new Set(queue.map(q => q.Order_ID));
+
+  const grid = document.getElementById('kdsGrid');
+  if (!queue.length) {
+    grid.innerHTML = `<div class="col-span-full glass rounded-2xl p-10 text-center text-slate-400 text-sm">All caught up — no pending drinks in queue.</div>`;
+  } else {
+    grid.innerHTML = queue.map(o => {
+      const mins = Math.max(0, Math.floor((Date.now() - new Date(o.Timestamp).getTime()) / 60000));
+      return `
+        <div class="glass rounded-2xl p-4 border-l-4 ${mins >= 5 ? 'border-l-rose-500' : 'border-l-amber-500'} flex flex-col justify-between gap-3">
+          <div>
+            <div class="flex justify-between items-center pb-2 border-b border-white/10">
+              <div class="font-black text-xl text-amber-400">#${o.Daily_No} <span class="text-xs font-semibold text-slate-300 ml-1">${o.Order_Type}</span></div>
+              <span class="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">${mins}m ago · ${o.Payment_Method}</span>
+            </div>
+            <div class="divide-y divide-white/5 my-2">
+              ${(o.items || []).map(i => `
+                <div class="py-1.5">
+                  <div class="font-bold text-sm">${i.Qty}× ${i.Item_Name}</div>
+                  ${(i.Modifiers || []).length ? `<div class="text-xs text-amber-300 pl-4">→ ${i.Modifiers.map(m => m.name).join(' · ')}</div>` : ''}
+                </div>`).join('')}
+            </div>
+            ${o.Notes ? `<div class="text-xs bg-sky-500/15 text-sky-300 px-2.5 py-1.5 rounded-lg">Note: ${o.Notes}</div>` : ''}
+          </div>
+          <div class="grid grid-cols-3 gap-1.5 pt-2">
+            <button onclick="setTicketStatus('${o.Order_ID}','DONE',false)" class="col-span-2 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-black text-xs btn-tap">✓ Mark Done</button>
+            <button onclick="setTicketStatus('${o.Order_ID}','VOIDED',true)" class="py-2.5 rounded-xl bg-rose-500/20 text-rose-300 border border-rose-500/30 font-bold text-xs btn-tap">Void</button>
+          </div>
+        </div>`;
+    }).join('');
+  }
+
+  document.getElementById('kdsRecentList').innerHTML = recentDone.map(o => `
+    <div class="bg-slate-900/80 rounded-xl p-3 border border-white/10 text-xs space-y-1.5">
+      <div class="flex justify-between font-bold"><span>#${o.Daily_No} · ฿${o.Total}</span><span class="text-emerald-400">DONE</span></div>
+      <div class="text-slate-400 truncate">${(o.items || []).map(i => i.Qty + 'x ' + i.Item_Name).join(', ')}</div>
+      <button onclick="setTicketStatus('${o.Order_ID}','VOIDED',true)" class="text-[11px] text-rose-400 hover:underline">Void &amp; Restore Stock</button>
+    </div>`).join('') || '<div class="text-xs text-slate-500">No completed tickets yet.</div>';
+}
+
+async function setTicketStatus(orderId, status, reverseStock) {
+  if (status === 'VOIDED' && !confirm('Void this order and restore all BOM ingredients back to inventory?')) return;
+  const lo = localOrders.find(o => o.Order_ID === orderId);
+  if (lo) lo.KDS_Status = status;
+  if (isLiveApi()) {
+    try { await apiPost('updateTicket', { orderId, status, reverseStock }); toast(`Ticket ${status}`); }
+    catch (e) { toast('Error updating ticket: ' + e.message, true); }
+  } else {
+    saveLocalState();
+    toast(`Ticket ${status} (Local)`);
+  }
+  loadKds();
+  if (reverseStock) refreshAll(false);
+}
+
+/* ============================================================================
+ * 8. VIEW 3: BOM, INVENTORY, BATCH PREP & EVENT PACKING PLANNER
+ * ============================================================================ */
+function renderBomView() {
+  recomputeLocalDerivedMenu();
+  renderInventoryTable();
+  renderBatchPrepControls();
+  renderBomDrinkList();
+  loadBomEditor(state.editingDrinkId);
+  renderEventPlanner();
+}
+
+function renderInventoryTable() {
+  document.getElementById('inventoryTableBody').innerHTML = db.inventory.map(i => {
+    const pct = i.Reorder_Point > 0 ? Math.min(100, Math.round((Number(i.Current_Stock) / (Number(i.Reorder_Point) * 2)) * 100)) : 100;
+    const isLow = i.Status === 'ACTIVE' && Number(i.Current_Stock) <= Number(i.Reorder_Point);
+    const barColor = i.Status !== 'ACTIVE' ? 'bg-slate-600' : (isLow ? 'bg-rose-500' : 'bg-emerald-500');
+    return `
+      <tr class="hover:bg-white/[0.02]">
+        <td class="py-2.5 pr-3">
+          <div class="font-semibold text-sm">${i.Name}</div>
+          <div class="text-[10px] text-slate-500 font-mono">${i.Ingredient_ID}</div>
+        </td>
+        <td class="py-2.5 pr-3 text-slate-400">${i.Category}</td>
+        <td class="py-2.5 pr-3">฿${Number(i.Pack_Price).toFixed(0)} / ${i.Pack_Amt}${i.Unit}</td>
+        <td class="py-2.5 pr-3 font-mono text-amber-300">฿${Number(i.Unit_Cost).toFixed(4)}/${i.Unit}</td>
+        <td class="py-2.5 pr-3 min-w-[150px]">
+          <div class="flex justify-between text-xs font-bold mb-1">
+            <span class="${isLow ? 'text-rose-400' : 'text-white'}">${Number(i.Current_Stock).toLocaleString()} ${i.Unit}</span>
+            <span class="text-[10px] text-slate-500">Min ${i.Reorder_Point}</span>
+          </div>
+          <div class="h-1.5 w-full bg-slate-800 rounded-full overflow-hidden"><div class="h-full ${barColor}" style="width:${pct}%"></div></div>
+        </td>
+        <td class="py-2.5 pr-3">
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${i.Status==='ACTIVE' ? (isLow ? 'bg-rose-500/20 text-rose-300' : 'bg-emerald-500/15 text-emerald-300') : 'bg-amber-500/20 text-amber-300'}">${isLow ? 'LOW STOCK' : i.Status}</span>
+        </td>
+        <td class="py-2.5 text-right space-x-1 whitespace-nowrap">
+          <button onclick="openStockAdjustModal('${i.Ingredient_ID}','RESTOCK')" class="px-2 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 font-bold btn-tap">+Restock</button>
+          <button onclick="openStockAdjustModal('${i.Ingredient_ID}','WASTE')" class="px-2 py-1 rounded-lg bg-rose-500/20 text-rose-300 font-bold btn-tap">-Waste</button>
+          <button onclick="openStockAdjustModal('${i.Ingredient_ID}','AUDIT')" class="px-2 py-1 rounded-lg bg-slate-800 text-slate-200 font-semibold btn-tap">Count</button>
+          <button onclick="openIngredientModal('${i.Ingredient_ID}')" class="px-2 py-1 rounded-lg bg-slate-800 text-amber-300 font-semibold btn-tap">Edit</button>
+        </td>
+      </tr>`;
+  }).join('');
+}
+
+function openStockAdjustModal(ingId, reason) {
+  const ing = db.inventory.find(i => i.Ingredient_ID === ingId);
+  if (!ing) return;
+  const label = reason === 'RESTOCK' ? `Add Stock (${ing.Unit})` : (reason === 'WASTE' ? `Waste / Dial-in Loss (${ing.Unit})` : `Exact Physical Count (${ing.Unit})`);
+  openModal(`
+    <div class="flex justify-between items-center mb-3">
+      <h3 class="font-bold text-base">${reason}: ${ing.Name}</h3>
+      <button onclick="closeModal()" class="text-slate-400 text-xl">&times;</button>
+    </div>
+    <div class="space-y-3 text-xs">
+      <div class="text-slate-400">Current Stock: <strong class="text-white">${ing.Current_Stock} ${ing.Unit}</strong></div>
+      <div>
+        <label class="text-slate-400">${label}</label>
+        <input id="adjVal" type="number" value="${reason==='AUDIT' ? ing.Current_Stock : ing.Pack_Amt}" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-2 text-base font-bold" />
+      </div>
+      <div>
+        <label class="text-slate-400">Note</label>
+        <input id="adjNote" type="text" placeholder="e.g. Macro restock / Dial-in" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-2 text-sm" />
+      </div>
+      <button onclick="submitStockAdjust('${ingId}','${reason}')" class="w-full py-3 rounded-xl bg-amber-500 text-slate-950 font-black text-sm btn-tap">Save Adjustment</button>
+    </div>
+  `);
+}
+
+async function submitStockAdjust(ingredientId, reason) {
+  const val = Number(document.getElementById('adjVal').value || 0);
+  const notes = document.getElementById('adjNote').value.trim();
+  const payload = reason === 'AUDIT'
+    ? { ingredientId, reason: 'AUDIT', setExactStock: val, notes }
+    : { ingredientId, reason, changeQty: reason === 'WASTE' ? -Math.abs(val) : Math.abs(val), notes };
+
+  const ing = db.inventory.find(i => i.Ingredient_ID === ingredientId);
+  const delta = reason === 'AUDIT' ? (val - Number(ing.Current_Stock)) : payload.changeQty;
+  ing.Current_Stock = Number((Number(ing.Current_Stock) + delta).toFixed(2));
+  localLedger.push({ Timestamp: new Date().toISOString(), Ingredient_ID: ingredientId, Change_Qty: delta, Cost_Impact: delta * ing.Unit_Cost, Reason: reason, Ref_ID: reason });
+  saveLocalState();
+
+  if (isLiveApi()) {
+    try { await apiPost('adjustStock', payload); toast('Stock updated in Sheets'); }
+    catch (e) { toast('Sheets error: ' + e.message, true); }
+  } else {
+    toast('Stock updated locally');
+  }
+  closeModal();
+  renderAllViews();
+}
+
+function openIngredientModal(ingId) {
+  const ing = ingId ? db.inventory.find(i => i.Ingredient_ID === ingId) : { Ingredient_ID:'', Name:'', Category:'Bean', Unit:'g', Pack_Price:0, Pack_Amt:1000, Current_Stock:0, Reorder_Point:200, Status:'ACTIVE' };
+  openModal(`
+    <div class="flex justify-between items-center mb-3">
+      <h3 class="font-bold text-base">${ingId ? 'Edit' : 'Add'} Ingredient</h3>
+      <button onclick="closeModal()" class="text-slate-400 text-xl">&times;</button>
+    </div>
+    <div class="space-y-3 text-xs">
+      <input type="hidden" id="ingId" value="${ing.Ingredient_ID}" />
+      <div><label class="text-slate-400">Name</label><input id="ingName" value="${ing.Name}" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-2 text-sm" /></div>
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="text-slate-400">Category</label><input id="ingCat" value="${ing.Category}" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-2 text-sm" /></div>
+        <div><label class="text-slate-400">Unit (g / ml / pcs)</label><input id="ingUnit" value="${ing.Unit}" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-2 text-sm" /></div>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="text-slate-400">Pack Price (฿)</label><input id="ingPackPrice" type="number" value="${ing.Pack_Price}" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-2 text-sm" /></div>
+        <div><label class="text-slate-400">Pack Size (${ing.Unit})</label><input id="ingPackAmt" type="number" value="${ing.Pack_Amt}" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-2 text-sm" /></div>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="text-slate-400">Current Stock</label><input id="ingStock" type="number" value="${ing.Current_Stock}" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-2 text-sm" /></div>
+        <div><label class="text-slate-400">Reorder Point</label><input id="ingReorder" type="number" value="${ing.Reorder_Point}" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-2 text-sm" /></div>
+      </div>
+      <div>
+        <label class="text-slate-400">Status</label>
+        <select id="ingStatus" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-2 text-sm">
+          <option value="ACTIVE" ${ing.Status==='ACTIVE'?'selected':''}>ACTIVE</option>
+          <option value="PENDING_COST" ${ing.Status==='PENDING_COST'?'selected':''}>PENDING_COST</option>
+        </select>
+      </div>
+      <button onclick="saveIngredient()" class="w-full py-3 rounded-xl bg-amber-500 text-slate-950 font-black text-sm btn-tap">Save Ingredient</button>
+    </div>
+  `);
+}
+
+async function saveIngredient() {
+  const payload = {
+    Ingredient_ID: document.getElementById('ingId').value || ('ING-CUSTOM-' + Date.now().toString().slice(-4)),
+    Name: document.getElementById('ingName').value.trim(),
+    Category: document.getElementById('ingCat').value.trim(),
+    Unit: document.getElementById('ingUnit').value.trim() || 'g',
+    Pack_Price: Number(document.getElementById('ingPackPrice').value || 0),
+    Pack_Amt: Number(document.getElementById('ingPackAmt').value || 1),
+    Current_Stock: Number(document.getElementById('ingStock').value || 0),
+    Reorder_Point: Number(document.getElementById('ingReorder').value || 0),
+    Status: document.getElementById('ingStatus').value
+  };
+  if (!payload.Name) return toast('Enter an ingredient name', true);
+  const idx = db.inventory.findIndex(i => i.Ingredient_ID === payload.Ingredient_ID);
+  if (idx >= 0) db.inventory[idx] = Object.assign(db.inventory[idx], payload);
+  else db.inventory.push(payload);
+  saveLocalState();
+
+  if (isLiveApi()) {
+    try { await apiPost('upsertIngredient', payload); toast('Ingredient saved to Sheets'); }
+    catch (e) { toast('Sheets error: ' + e.message, true); }
+  } else {
+    toast('Ingredient saved locally');
+  }
+  closeModal();
+  renderAllViews();
+}
+
+/* --- BATCH PREP & QUICK WASTE --- */
+function renderBatchPrepControls() {
+  const sel = document.getElementById('wasteIngredient');
+  sel.innerHTML = db.inventory.map(i => `<option value="${i.Ingredient_ID}">${i.Name} (${i.Current_Stock} ${i.Unit})</option>`).join('');
+  updateBatchPreview();
+}
+
+function updateBatchPreview() {
+  const mult = Number(document.getElementById('batchCount').value || 1);
+  const actualYield = Number(document.getElementById('batchActualYield').value || 8250);
+  const extraPkg = Number(document.getElementById('batchExtraPkg').value || 0);
+  const bean = db.inventory.find(i => i.Ingredient_ID === 'ING-CB-BEAN') || { Unit_Cost: 0.5 };
+  const water = db.inventory.find(i => i.Ingredient_ID === 'ING-WATER') || { Unit_Cost: 0.012 };
+  const pkg = db.inventory.find(i => i.Ingredient_ID === 'ING-PKG') || { Unit_Cost: 45 };
+
+  const beanG = 1500 * mult, waterG = 12000 * mult;
+  const totalCost = beanG * bean.Unit_Cost + waterG * water.Unit_Cost + extraPkg * pkg.Unit_Cost;
+  const unitCost = actualYield > 0 ? totalCost / actualYield : 0;
+  const cupsMax = Math.floor(actualYield / 75);
+  const cups20Loss = Math.floor(actualYield / (75 * 1.2));
+
+  document.getElementById('batchPreviewBox').innerHTML = `
+    <div class="flex justify-between"><span class="text-slate-400">Deducts Coffee Blend</span><strong>-${beanG.toLocaleString()} g (฿${(beanG*bean.Unit_Cost).toFixed(0)})</strong></div>
+    <div class="flex justify-between"><span class="text-slate-400">Deducts Water</span><strong>-${waterG.toLocaleString()} g (฿${(waterG*water.Unit_Cost).toFixed(0)})</strong></div>
+    ${extraPkg > 0 ? `<div class="flex justify-between"><span class="text-slate-400">Deducts Pkg</span><strong>-${extraPkg} pcs (฿${(extraPkg*pkg.Unit_Cost).toFixed(0)})</strong></div>` : ''}
+    <div class="flex justify-between border-t border-white/10 pt-1.5"><span class="text-slate-400">New Concentrate Cost</span><strong class="text-amber-400">฿${totalCost.toFixed(0)} → ฿${unitCost.toFixed(4)}/g (฿${(unitCost*75).toFixed(2)} per 75g cup)</strong></div>
+    <div class="flex justify-between"><span class="text-slate-400">Yield Capacity</span><strong class="text-emerald-300">${cupsMax} cups max · ~${cups20Loss} cups @ 20% loss</strong></div>
+  `;
+}
+
+async function submitBatchPrep() {
+  const payload = {
+    batchId: 'BATCH-CB',
+    batches: Number(document.getElementById('batchCount').value || 1),
+    actualYieldQty: Number(document.getElementById('batchActualYield').value || 8250),
+    extraPkgQty: Number(document.getElementById('batchExtraPkg').value || 0),
+    notes: document.getElementById('batchNotes').value.trim()
+  };
+  if (isLiveApi()) {
+    try { await apiPost('logBatchPrep', payload); toast('Cold Brew batch logged in Sheets!'); refreshAll(false); return; }
+    catch (e) { toast('Sheets error: ' + e.message, true); }
+  }
+  const bean = db.inventory.find(i => i.Ingredient_ID === 'ING-CB-BEAN');
+  const water = db.inventory.find(i => i.Ingredient_ID === 'ING-WATER');
+  const conc = db.inventory.find(i => i.Ingredient_ID === 'ING-CB-CONC');
+  const pkg = db.inventory.find(i => i.Ingredient_ID === 'ING-PKG');
+  const cost = (1500 * payload.batches * bean.Unit_Cost) + (12000 * payload.batches * water.Unit_Cost) + (payload.extraPkgQty * pkg.Unit_Cost);
+  bean.Current_Stock -= 1500 * payload.batches;
+  water.Current_Stock -= 12000 * payload.batches;
+  if (payload.extraPkgQty > 0) pkg.Current_Stock -= payload.extraPkgQty;
+  conc.Current_Stock += payload.actualYieldQty;
+  conc.Pack_Price = Number(cost.toFixed(2));
+  conc.Pack_Amt = payload.actualYieldQty;
+  saveLocalState();
+  toast('Cold Brew batch prep logged!');
+  renderAllViews();
+}
+
+async function submitQuickWaste() {
+  const ingredientId = document.getElementById('wasteIngredient').value;
+  const qty = Math.abs(Number(document.getElementById('wasteQty').value || 0));
+  const notes = document.getElementById('wasteNote').value.trim();
+  if (!qty) return;
+  const ing = db.inventory.find(i => i.Ingredient_ID === ingredientId);
+  ing.Current_Stock = Number((Number(ing.Current_Stock) - qty).toFixed(2));
+  localLedger.push({ Timestamp: new Date().toISOString(), Ingredient_ID: ingredientId, Change_Qty: -qty, Cost_Impact: -(qty * ing.Unit_Cost), Reason: 'WASTE', Ref_ID: 'DIAL-IN' });
+  saveLocalState();
+  if (isLiveApi()) {
+    try { await apiPost('adjustStock', { ingredientId, changeQty: -qty, reason: 'WASTE', notes }); }
+    catch (e) { toast('Sheets error: ' + e.message, true); }
+  }
+  toast(`Logged -${qty}${ing.Unit} waste (${ing.Name})`);
+  renderAllViews();
+}
+
+/* --- RECIPE BOM & MENU EDITOR --- */
+function renderBomDrinkList() {
+  document.getElementById('bomDrinkList').innerHTML = db.menu.map(m => `
+    <button onclick="loadBomEditor('${m.Item_ID}')" class="w-full text-left p-3 rounded-xl border transition btn-tap ${state.editingDrinkId===m.Item_ID ? 'bg-amber-500/15 border-amber-500' : 'bg-slate-900/70 border-white/10'}">
+      <div class="flex justify-between items-center">
+        <span class="font-bold text-sm">${m.Name}</span>
+        <span class="font-bold text-amber-400 text-xs">฿${m.Base_Price}</span>
+      </div>
+      <div class="flex justify-between text-[11px] text-slate-400 mt-1">
+        <span>COGS ฿${Number(m.Est_COGS).toFixed(2)}</span>
+        <span class="${m.Est_GM_Pct < 55 ? 'text-amber-300' : 'text-emerald-300'} font-semibold">GM ${m.Est_GM_Pct}%</span>
+      </div>
+    </button>`).join('');
+}
+
+function loadBomEditor(itemId) {
+  state.editingDrinkId = itemId;
+  const item = db.menu.find(m => m.Item_ID === itemId) || db.menu[0];
+  if (!item) return;
+  state.editingDrinkId = item.Item_ID;
+  renderBomDrinkList();
+
+  document.getElementById('bomEditorTitle').textContent = `${item.Name} (${item.Item_ID})`;
+  document.getElementById('editDrinkName').value = item.Name;
+  document.getElementById('editDrinkCat').value = item.Category;
+  document.getElementById('editDrinkPrice').value = item.Base_Price;
+  document.getElementById('editAllowBean').checked = Boolean(item.Allow_Bean_Mod);
+  document.getElementById('editAllowMilk').checked = Boolean(item.Allow_Milk_Mod);
+  document.getElementById('editDrinkActive').checked = Boolean(item.Active);
+
+  const rows = db.bom.filter(b => b.Item_ID === item.Item_ID);
+  document.getElementById('bomRowsContainer').innerHTML = '';
+  rows.forEach(r => addBomEditorRow(r.Ingredient_ID, r.Qty_Per_Serve, r.Condition));
+  renderBomLiveEconomics();
+}
+
+function addBomEditorRow(ingId = '', qty = 1, cond = 'ALL') {
+  const row = document.createElement('div');
+  row.className = 'bom-row grid grid-cols-12 gap-2 items-center';
+  row.innerHTML = `
+    <select class="bom-ing col-span-6 bg-slate-900 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs" onchange="renderBomLiveEconomics()">
+      ${db.inventory.map(i => `<option value="${i.Ingredient_ID}" ${i.Ingredient_ID===ingId?'selected':''}>${i.Name} (฿${Number(i.Unit_Cost).toFixed(3)}/${i.Unit})</option>`).join('')}
+    </select>
+    <input type="number" step="any" min="0" value="${qty}" oninput="renderBomLiveEconomics()" class="bom-qty col-span-2 bg-slate-900 border border-white/10 rounded-lg px-2 py-1.5 text-xs font-bold" />
+    <select class="bom-cond col-span-3 bg-slate-900 border border-white/10 rounded-lg px-2 py-1.5 text-xs" onchange="renderBomLiveEconomics()">
+      <option value="ALL" ${cond==='ALL'?'selected':''}>Always</option>
+      <option value="TAKEAWAY" ${cond==='TAKEAWAY'?'selected':''}>Takeaway Only</option>
+      <option value="DINE_IN" ${cond==='DINE_IN'?'selected':''}>Dine-In Only</option>
+    </select>
+    <button onclick="this.parentElement.remove();renderBomLiveEconomics();" class="col-span-1 text-rose-400 font-bold text-sm">✕</button>
+  `;
+  document.getElementById('bomRowsContainer').appendChild(row);
+  renderBomLiveEconomics();
+}
+
+function renderBomLiveEconomics() {
+  const invMap = {};
+  db.inventory.forEach(i => invMap[i.Ingredient_ID] = i);
+  const price = Number(document.getElementById('editDrinkPrice').value || 0);
+  const allowBean = document.getElementById('editAllowBean').checked;
+  const allowMilk = document.getElementById('editAllowMilk').checked;
+
+  let fixedCogs = 0, modCogs = 0;
+  document.querySelectorAll('#bomRowsContainer .bom-row').forEach(row => {
+    const id = row.querySelector('.bom-ing').value;
+    const qty = Number(row.querySelector('.bom-qty').value || 0);
+    if (invMap[id]) fixedCogs += qty * Number(invMap[id].Unit_Cost || 0);
+  });
+  if (allowBean) {
+    const defB = db.modifiers.find(m => m.Group === 'Bean' && m.Is_Default);
+    if (defB && invMap[defB.Linked_Ingredient_ID]) modCogs += Number(defB.Deduct_Qty) * Number(invMap[defB.Linked_Ingredient_ID].Unit_Cost);
+  }
+  if (allowMilk) {
+    const defM = db.modifiers.find(m => m.Group === 'Milk' && m.Is_Default);
+    if (defM && invMap[defM.Linked_Ingredient_ID]) modCogs += Number(defM.Deduct_Qty) * Number(invMap[defM.Linked_Ingredient_ID].Unit_Cost);
+  }
+
+  const exactCogs = fixedCogs + modCogs;
+  const buf20Cogs = exactCogs * 1.2;
+  const gp = price - exactCogs;
+  const gm = price > 0 ? (gp / price) * 100 : 0;
+
+  document.getElementById('bomLiveMarginPill').textContent = `GM ${gm.toFixed(1)}% · GP ฿${gp.toFixed(2)}`;
+  document.getElementById('bomEconomicsSummary').innerHTML = `
+    <div><div class="text-slate-400">Exact Recipe COGS</div><div class="font-bold text-base text-white">฿${exactCogs.toFixed(2)}</div></div>
+    <div><div class="text-slate-400">With +20% Loss Buffer</div><div class="font-bold text-base text-amber-300">฿${buf20Cogs.toFixed(2)}</div></div>
+    <div><div class="text-slate-400">Gross Profit / Cup</div><div class="font-bold text-base text-emerald-300">฿${gp.toFixed(2)}</div></div>
+    <div><div class="text-slate-400">Gross Margin</div><div class="font-bold text-base ${gm < 55 ? 'text-amber-300' : 'text-emerald-400'}">${gm.toFixed(1)}%</div></div>
+  `;
+}
+
+async function saveDrinkAndBom() {
+  const itemId = state.editingDrinkId;
+  const menuPayload = {
+    Item_ID: itemId,
+    Name: document.getElementById('editDrinkName').value.trim(),
+    Category: document.getElementById('editDrinkCat').value.trim(),
+    Base_Price: Number(document.getElementById('editDrinkPrice').value || 0),
+    Allow_Bean_Mod: document.getElementById('editAllowBean').checked,
+    Allow_Milk_Mod: document.getElementById('editAllowMilk').checked,
+    Allow_Sweetness: false,
+    Active: document.getElementById('editDrinkActive').checked
+  };
+  const bomRows = [];
+  document.querySelectorAll('#bomRowsContainer .bom-row').forEach(row => {
+    const Ingredient_ID = row.querySelector('.bom-ing').value;
+    const Qty_Per_Serve = Number(row.querySelector('.bom-qty').value || 0);
+    const Condition = row.querySelector('.bom-cond').value;
+    if (Ingredient_ID && Qty_Per_Serve > 0) bomRows.push({ Ingredient_ID, Qty_Per_Serve, Condition });
+  });
+
+  const idx = db.menu.findIndex(m => m.Item_ID === itemId);
+  if (idx >= 0) db.menu[idx] = Object.assign(db.menu[idx], menuPayload);
+  db.bom = db.bom.filter(b => b.Item_ID !== itemId).concat(bomRows.map((r, i) => Object.assign({ Recipe_ID: `REC-${itemId}-${i+1}`, Item_ID: itemId }, r)));
+  saveLocalState();
+
+  if (isLiveApi()) {
+    try {
+      await apiPost('upsertMenuItem', menuPayload);
+      await apiPost('upsertBomRows', { itemId, rows: bomRows });
+      toast('Drink & BOM saved to Google Sheets!');
+    } catch (e) { toast('Sheets error: ' + e.message, true); }
+  } else {
+    toast('Drink & BOM saved locally');
+  }
+  renderAllViews();
+}
+
+function openNewDrinkModal() {
+  const newId = 'DRK-' + String(db.menu.length + 1).padStart(2, '0');
+  db.menu.push({ Item_ID: newId, Name: 'New Drink', Category: 'Special', Base_Price: 120, Allow_Bean_Mod: false, Allow_Milk_Mod: false, Allow_Sweetness: false, Active: true, Sort_Order: db.menu.length + 1 });
+  state.editingDrinkId = newId;
+  switchBomTab('recipes');
+  toast('New drink created — edit its BOM & click Save');
+}
+
+/* --- EVENT PACKING CALCULATOR --- */
+function renderEventPlanner() {
+  const container = document.getElementById('plannerDrinkInputs');
+  if (!container.children.length) {
+    container.innerHTML = db.menu.map(m => `
+      <div class="flex items-center justify-between gap-3 bg-slate-900/80 px-3 py-2 rounded-xl border border-white/10">
+        <div><div class="font-bold text-xs">${m.Name}</div><div class="text-[10px] text-slate-400">฿${m.Base_Price} · COGS ฿${Number(m.Est_COGS).toFixed(2)}</div></div>
+        <input type="number" min="0" value="${state.plannerTargets[m.Item_ID] || 0}" onchange="state.plannerTargets['${m.Item_ID}']=Number(this.value||0);renderEventPlanner();" class="w-20 bg-slate-950 border border-white/10 rounded-lg px-2 py-1 text-right text-sm font-bold text-amber-300" />
+      </div>`).join('');
+  }
+
+  const bufPct = Number(document.getElementById('plannerBuffer').value || 20);
+  document.getElementById('plannerBufferLabel').textContent = `+${bufPct}%`;
+  const mult = 1 + bufPct / 100;
+
+  const invMap = {};
+  db.inventory.forEach(i => invMap[i.Ingredient_ID] = i);
+  const reqMap = {};
+  let projRev = 0, projCups = 0;
+
+  db.menu.forEach(m => {
+    const cups = Number(state.plannerTargets[m.Item_ID] || 0);
+    if (!cups) return;
+    projCups += cups;
+    projRev += cups * Number(m.Base_Price);
+
+    db.bom.filter(b => b.Item_ID === m.Item_ID && b.Condition !== 'DINE_IN').forEach(b => {
+      const isPack = (invMap[b.Ingredient_ID] && invMap[b.Ingredient_ID].Unit === 'pcs');
+      const qty = cups * Number(b.Qty_Per_Serve) * (isPack ? 1.05 : mult);
+      reqMap[b.Ingredient_ID] = (reqMap[b.Ingredient_ID] || 0) + qty;
+    });
+    if (m.Allow_Bean_Mod) {
+      const defB = db.modifiers.find(x => x.Group === 'Bean' && x.Is_Default);
+      if (defB) reqMap[defB.Linked_Ingredient_ID] = (reqMap[defB.Linked_Ingredient_ID] || 0) + cups * Number(defB.Deduct_Qty) * mult;
+    }
+    if (m.Allow_Milk_Mod) {
+      const defM = db.modifiers.find(x => x.Group === 'Milk' && x.Is_Default);
+      if (defM) reqMap[defM.Linked_Ingredient_ID] = (reqMap[defM.Linked_Ingredient_ID] || 0) + cups * Number(defM.Deduct_Qty) * mult;
+    }
+  });
+
+  let totalCost = 0;
+  const rowsHtml = Object.keys(reqMap).map(id => {
+    const ing = invMap[id];
+    if (!ing) return '';
+    const need = Math.ceil(reqMap[id]);
+    const have = Number(ing.Current_Stock || 0);
+    const diff = have - need;
+    const cost = need * Number(ing.Unit_Cost || 0);
+    totalCost += cost;
+    return `
+      <tr>
+        <td class="py-2 pr-2 font-semibold">${ing.Name}</td>
+        <td class="py-2 pr-2 text-right font-mono">${need.toLocaleString()} ${ing.Unit}</td>
+        <td class="py-2 pr-2 text-right font-mono text-slate-400">${have.toLocaleString()} ${ing.Unit}</td>
+        <td class="py-2 pr-2 text-right font-bold ${diff < 0 ? 'text-rose-400' : 'text-emerald-400'}">${diff < 0 ? 'SHORT ' + Math.abs(diff).toLocaleString() : 'OK (+' + diff.toLocaleString() + ')'}</td>
+        <td class="py-2 text-right font-mono">฿${cost.toFixed(0)}</td>
+      </tr>`;
+  }).join('');
+
+  document.getElementById('plannerChecklistBody').innerHTML = rowsHtml || '<tr><td colspan="5" class="py-6 text-center text-slate-500">Enter cup targets on the left.</td></tr>';
+  const projGp = projRev - totalCost;
+  const cbNeed = Math.ceil(reqMap['ING-CB-CONC'] || 0);
+  const batchesNeeded = (cbNeed / 8250).toFixed(2);
+  document.getElementById('plannerProjBox').innerHTML = `
+    <div class="flex justify-between"><span class="text-slate-400">Target Volume &amp; Revenue</span><strong>${projCups} cups · ฿${projRev.toLocaleString()}</strong></div>
+    <div class="flex justify-between"><span class="text-slate-400">Est. Ingredient Cost (+${bufPct}% buf)</span><strong>฿${totalCost.toFixed(0)}</strong></div>
+    <div class="flex justify-between"><span class="text-slate-400">Projected Gross Profit</span><strong class="text-emerald-400">฿${projGp.toFixed(0)} (${projRev > 0 ? ((projGp/projRev)*100).toFixed(1) : 0}%)</strong></div>
+    <div class="flex justify-between border-t border-white/10 pt-1.5"><span class="text-slate-400">Cold Brew Batches Needed</span><strong class="${Number(batchesNeeded) > 1 ? 'text-amber-300' : 'text-emerald-300'}">${batchesNeeded} batches (${cbNeed.toLocaleString()}g)</strong></div>
+  `;
+}
+
+/* ============================================================================
+ * 9. VIEW 4: ANALYTICS & EVENT P&L VISUALIZATIONS
+ * ============================================================================ */
+async function loadAnalytics() {
+  const days = Number(document.getElementById('analyticsDays').value || 30);
+  const channel = document.getElementById('analyticsChannel').value || 'ALL';
+  let data = null;
+
+  if (isLiveApi()) {
+    try { data = await apiGet({ action: 'analytics', days, channel }); }
+    catch (e) { data = computeLocalAnalytics(days, channel); }
+  } else {
+    data = computeLocalAnalytics(days, channel);
+  }
+  renderAnalyticsDashboard(data);
+}
+
+function computeLocalAnalytics(days, channel) {
+  const cutoff = Date.now() - days * 86400000;
+  const orders = localOrders.filter(o => o.KDS_Status !== 'VOIDED' && new Date(o.Timestamp).getTime() >= cutoff && (channel === 'ALL' || o.Channel === channel));
+  const expenses = localExpenses.filter(ex => new Date(ex.Timestamp).getTime() >= cutoff && (channel === 'ALL' || ex.Channel === channel));
+  const ledger = localLedger.filter(l => new Date(l.Timestamp).getTime() >= cutoff);
+
+  let rev = 0, saleCogs = 0, cups = 0;
+  const paymentSplit = { QR: 0, CASH: 0 };
+  const hourly = {}, drinks = {};
+  orders.forEach(o => {
+    rev += Number(o.Total); saleCogs += Number(o.Total_COGS);
+    paymentSplit[o.Payment_Method] = (paymentSplit[o.Payment_Method] || 0) + Number(o.Total);
+    const hr = String(new Date(o.Timestamp).getHours()).padStart(2, '0') + ':00';
+    hourly[hr] = (hourly[hr] || 0) + Number(o.Total);
+    (o.items || []).forEach(i => {
+      cups += i.Qty;
+      if (!drinks[i.Item_Name]) drinks[i.Item_Name] = { name: i.Item_Name, cups: 0, revenue: 0, cogs: 0, gp: 0 };
+      drinks[i.Item_Name].cups += i.Qty;
+      drinks[i.Item_Name].revenue += i.lineTotal;
+      drinks[i.Item_Name].cogs += i.lineCogs;
+      drinks[i.Item_Name].gp += (i.lineTotal - i.lineCogs);
+    });
+  });
+
+  const wasteCost = ledger.filter(l => l.Reason === 'WASTE').reduce((s, l) => s + Math.abs(Number(l.Cost_Impact || 0)), 0);
+  const eventOpex = expenses.reduce((s, ex) => s + Number(ex.Amount_THB || 0), 0);
+  const actualCogs = saleCogs + wasteCost;
+  const gp = rev - actualCogs;
+  const net = gp - eventOpex;
+  const capex = Number((db.settings && db.settings.CAPEX_BUDGET_THB) || 7800);
+
+  return {
+    kpis: {
+      totalOrders: orders.length, totalCups: cups, totalRevenue: rev, theoreticalCogs: saleCogs,
+      wasteCost, actualCogs, grossProfit: gp, grossMarginPct: rev > 0 ? Number(((gp/rev)*100).toFixed(1)) : 0,
+      eventOpex, netProfit: net, netMarginPct: rev > 0 ? Number(((net/rev)*100).toFixed(1)) : 0,
+      capexBudget: capex, capexRecoveredPct: capex > 0 ? Number(((Math.max(0, net)/capex)*100).toFixed(1)) : 0
+    },
+    paymentSplit,
+    hourlyRevenue: Object.keys(hourly).sort().map(h => ({ hour: h, revenue: hourly[h] })),
+    drinkPerformance: Object.values(drinks).sort((a, b) => b.revenue - a.revenue),
+    recentExpenses: expenses.slice(-10).reverse(),
+    recentLedger: ledger.slice(-20).reverse()
+  };
+}
+
+function renderAnalyticsDashboard(d) {
+  const k = d.kpis;
+  const cards = [
+    { label: 'Total Revenue', val: `฿${Number(k.totalRevenue).toLocaleString()}`, sub: `${k.totalCups} cups · ${k.totalOrders} orders`, color: 'text-amber-400' },
+    { label: 'Gross Profit', val: `฿${Number(k.grossProfit).toFixed(0)}`, sub: `GM ${k.grossMarginPct}% (incl. waste)`, color: 'text-emerald-400' },
+    { label: 'Actual COGS', val: `฿${Number(k.actualCogs).toFixed(0)}`, sub: `BOM ฿${Number(k.theoreticalCogs).toFixed(0)} + Waste ฿${Number(k.wasteCost).toFixed(0)}`, color: 'text-slate-200' },
+    { label: 'Event OpEx', val: `฿${Number(k.eventOpex).toFixed(0)}`, sub: 'Gas, Hotel, COL, Ice', color: 'text-rose-300' },
+    { label: 'Net Profit', val: `฿${Number(k.netProfit).toFixed(0)}`, sub: `Net Margin ${k.netMarginPct}%`, color: k.netProfit >= 0 ? 'text-emerald-300' : 'text-rose-400' },
+    { label: 'CapEx Payback', val: `${k.capexRecoveredPct}%`, sub: `of ฿${Number(k.capexBudget).toLocaleString()} budget`, color: 'text-sky-300' }
+  ];
+  document.getElementById('analyticsKpiGrid').innerHTML = cards.map(c => `
+    <div class="glass rounded-2xl p-3.5">
+      <div class="text-[11px] text-slate-400">${c.label}</div>
+      <div class="text-xl font-black mt-1 ${c.color}">${c.val}</div>
+      <div class="text-[10px] text-slate-500 mt-0.5">${c.sub}</div>
+    </div>`).join('');
+
+  Object.values(state.charts).forEach(ch => ch && ch.destroy());
+
+  state.charts.drinks = new Chart(document.getElementById('chartDrinks'), {
+    type: 'bar',
+    data: {
+      labels: d.drinkPerformance.map(x => x.name),
+      datasets: [
+        { label: 'Revenue (฿)', data: d.drinkPerformance.map(x => x.revenue), backgroundColor: '#f59e0b', borderRadius: 6 },
+        { label: 'Gross Profit (฿)', data: d.drinkPerformance.map(x => x.gp), backgroundColor: '#10b981', borderRadius: 6 },
+        { label: 'COGS (฿)', data: d.drinkPerformance.map(x => x.cogs), backgroundColor: '#64748b', borderRadius: 6 }
+      ]
+    },
+    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { labels: { color: '#cbd5e1', font: { size: 11 } } } }, scales: { x: { ticks: { color: '#94a3b8' } }, y: { ticks: { color: '#94a3b8' }, grid: { color: 'rgba(255,255,255,0.06)' } } } }
+  });
+
+  state.charts.hourly = new Chart(document.getElementById('chartHourly'), {
+    type: 'bar',
+    data: {
+      labels: d.hourlyRevenue.map(x => x.hour),
+      datasets: [{ label: 'Sales (฿)', data: d.hourlyRevenue.map(x => x.revenue), backgroundColor: '#38bdf8', borderRadius: 6 }]
+    },
+    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { ticks: { color: '#94a3b8' } }, y: { ticks: { color: '#94a3b8' }, grid: { color: 'rgba(255,255,255,0.06)' } } } }
+  });
+
+  state.charts.payment = new Chart(document.getElementById('chartPayment'), {
+    type: 'doughnut',
+    data: {
+      labels: ['PromptPay QR', 'Cash'],
+      datasets: [{ data: [d.paymentSplit.QR || 0, d.paymentSplit.CASH || 0], backgroundColor: ['#f59e0b', '#10b981'], borderWidth: 0 }]
+    },
+    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { color: '#cbd5e1', font: { size: 11 } } } } }
+  });
+
+  document.getElementById('expensesTableBody').innerHTML = (d.recentExpenses || []).map(ex => `
+    <tr><td class="py-1.5 font-semibold">${ex.Category}</td><td class="py-1.5 text-slate-400">${ex.Description}</td><td class="py-1.5 text-right font-mono text-rose-300">฿${Number(ex.Amount_THB).toFixed(0)}</td></tr>
+  `).join('') || '<tr><td colspan="3" class="py-4 text-center text-slate-500">No expenses logged yet.</td></tr>';
+
+  document.getElementById('ledgerTableBody').innerHTML = (d.recentLedger || []).map(l => `
+    <tr>
+      <td class="py-1.5"><span class="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] font-bold">${l.Reason}</span></td>
+      <td class="py-1.5 font-mono text-slate-300">${l.Ingredient_ID}</td>
+      <td class="py-1.5 text-right font-mono ${Number(l.Change_Qty) < 0 ? 'text-rose-300' : 'text-emerald-300'}">${Number(l.Change_Qty) > 0 ? '+' : ''}${Number(l.Change_Qty).toFixed(1)}</td>
+      <td class="py-1.5 text-right font-mono text-slate-400">฿${Math.abs(Number(l.Cost_Impact || 0)).toFixed(2)}</td>
+    </tr>`).join('') || '<tr><td colspan="4" class="py-4 text-center text-slate-500">No stock movements yet.</td></tr>';
+}
+
+function openExpenseModal() {
+  openModal(`
+    <div class="flex justify-between items-center mb-3">
+      <h3 class="font-bold text-base">Log Event / Shop Expense</h3>
+      <button onclick="closeModal()" class="text-slate-400 text-xl">&times;</button>
+    </div>
+    <div class="space-y-3 text-xs">
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="text-slate-400">Category</label>
+          <select id="expCat" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-2.5 py-2 text-sm">
+            <option>Gasoline</option><option>Hotel</option><option>COL / Staff</option><option>Ice / Water Run</option><option>Booth Fee</option><option>Other</option>
+          </select>
+        </div>
+        <div>
+          <label class="text-slate-400">Channel</label>
+          <select id="expChan" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-2.5 py-2 text-sm">
+            <option value="EVENT">EVENT</option><option value="HOME">HOME</option>
+          </select>
+        </div>
+      </div>
+      <div><label class="text-slate-400">Description</label><input id="expDesc" placeholder="e.g. Roundtrip fuel / Ice bag" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-2 text-sm" /></div>
+      <div><label class="text-slate-400">Amount (฿)</label><input id="expAmt" type="number" min="0" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-2 text-base font-bold" /></div>
+      <button onclick="submitExpense()" class="w-full py-3 rounded-xl bg-amber-500 text-slate-950 font-black text-sm btn-tap">Save Expense</button>
+    </div>
+  `);
+}
+
+async function submitExpense() {
+  const payload = {
+    category: document.getElementById('expCat').value,
+    channel: document.getElementById('expChan').value,
+    description: document.getElementById('expDesc').value.trim() || document.getElementById('expCat').value,
+    amount: Number(document.getElementById('expAmt').value || 0)
+  };
+  if (!payload.amount) return toast('Enter an amount', true);
+  localExpenses.push({ Timestamp: new Date().toISOString(), Channel: payload.channel, Category: payload.category, Description: payload.description, Amount_THB: payload.amount });
+  saveLocalState();
+  if (isLiveApi()) {
+    try { await apiPost('logEventExpense', payload); toast('Expense logged to Sheets'); }
+    catch (e) { toast('Sheets error: ' + e.message, true); }
+  } else { toast('Expense logged locally'); }
+  closeModal();
+  loadAnalytics();
+}
+
+/* ============================================================================
+ * 10. SETTINGS MODAL
+ * ============================================================================ */
+function openSettingsModal() {
+  openModal(`
+    <div class="flex justify-between items-center mb-3">
+      <h3 class="font-bold text-base">POS &amp; Google Sheets Connection</h3>
+      <button onclick="closeModal()" class="text-slate-400 text-xl">&times;</button>
+    </div>
+    <div class="space-y-3 text-xs">
+      <div>
+        <label class="text-slate-400">Apps Script Web App URL (/exec)</label>
+        <input id="cfgUrl" value="${appCfg.API_URL || ''}" placeholder="https://script.google.com/macros/s/.../exec" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-2 text-xs font-mono" />
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="text-slate-400">API PIN</label><input id="cfgPin" value="${appCfg.API_PIN || '1234'}" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-2 text-sm font-mono" /></div>
+        <div><label class="text-slate-400">PromptPay ID (Phone/Tax)</label><input id="cfgPP" value="${appCfg.PROMPTPAY_ID || ''}" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-2 text-sm font-mono" /></div>
+      </div>
+      <div><label class="text-slate-400">Shop Name</label><input id="cfgShop" value="${appCfg.SHOP_NAME || 'Home Coffee Bar'}" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-2 text-sm" /></div>
+      <button onclick="saveSettings()" class="w-full py-3 rounded-xl bg-amber-500 text-slate-950 font-black text-sm btn-tap">Save &amp; Connect</button>
+    </div>
+  `);
+}
+
+function saveSettings() {
+  const next = {
+    API_URL: document.getElementById('cfgUrl').value.trim(),
+    API_PIN: document.getElementById('cfgPin').value.trim(),
+    PROMPTPAY_ID: document.getElementById('cfgPP').value.trim(),
+    SHOP_NAME: document.getElementById('cfgShop').value.trim() || 'Home Coffee Bar'
+  };
+  localStorage.setItem('pos_cfg_override', JSON.stringify(next));
+  appCfg = loadCfg();
+  closeModal();
+  refreshAll(true);
+}
+
+/* ============================================================================
+ * 11. INIT
+ * ============================================================================ */
+setChannel(state.channel);
+setOrderType(state.orderType);
+switchTab('pos');
+switchBomTab('stock');
+refreshAll(false);
+setInterval(() => { if (state.tab === 'kds') loadKds(); }, appCfg.KDS_POLL_MS || 6000);
+</script>
+</body>
+</html>

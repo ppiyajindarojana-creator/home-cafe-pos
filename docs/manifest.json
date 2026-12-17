@@ -1,0 +1,9 @@
+{
+  "name": "Home Coffee POS & Inventory",
+  "short_name": "Coffee POS",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0b0f17",
+  "theme_color": "#0b0f17",
+  "orientation": "landscape"
+}
